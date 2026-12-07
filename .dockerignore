@@ -1,0 +1,10 @@
+.venv
+.git
+**/__pycache__
+.pytest_cache
+.ruff_cache
+notebooks
+data
+reports
+tests
+models/franklin_kalfadang_bert

@@ -1,0 +1,37 @@
+{
+  "model": "franklin_kalfadang_tfidf_logreg",
+  "data": {
+    "top_k": 50,
+    "val_size": 0.15,
+    "test_size": 0.15,
+    "seed": 42,
+    "n_posts": 4609,
+    "n_tags_total": 681,
+    "n_train": "2691 / 3225 covered",
+    "n_val": "578 / 692 covered",
+    "n_test": "572 / 692 covered"
+  },
+  "hyperparams": {
+    "C": 10.0
+  },
+  "train_seconds": 3.3,
+  "test_metrics": {
+    "f1_micro": 0.5681,
+    "f1_macro": 0.528,
+    "precision_micro": 0.6082,
+    "recall_micro": 0.533,
+    "precision_at_1": 0.6434,
+    "recall_at_3": 0.707,
+    "threshold": 0.2
+  },
+  "baseline_test_metrics": {
+    "f1_micro": 0.1487,
+    "f1_macro": 0.0091,
+    "precision_micro": 0.1285,
+    "recall_micro": 0.1765,
+    "precision_at_1": 0.1329,
+    "recall_at_3": 0.2723,
+    "threshold": 0.1
+  },
+  "history": null
+}

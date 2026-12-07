@@ -1,0 +1,25 @@
+.PHONY: install train-ml train-bert evaluate test lint serve docker
+
+install:        ## install everything (incl. torch / transformers)
+	uv sync --extra dl
+
+train-ml:       ## train + evaluate the TF-IDF / logistic regression model
+	uv run python -m so_tagger.train ml
+
+train-bert:     ## fine-tune + evaluate the BERT model (GPU / Apple MPS if available)
+	uv run python -m so_tagger.train bert
+
+evaluate:       ## re-evaluate saved models from disk
+	uv run python -m so_tagger.evaluate models/franklin_kalfadang_tfidf_logreg models/franklin_kalfadang_bert
+
+test:
+	uv run pytest
+
+lint:
+	uv run ruff check src tests && uv run ruff format --check src tests
+
+serve:          ## start the API on http://localhost:8000/docs
+	uv run uvicorn so_tagger.api:app --reload --port 8000
+
+docker:
+	docker build -t so-tagger . && docker run --rm -p 8000:8000 so-tagger
