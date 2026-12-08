@@ -180,3 +180,14 @@ top-K tags**. Principe d'architecture : tout dans un `Pipeline` fitté sur le tr
 - NB-SVM comme 2ᵉ modèle ML (lien direct avec le target encoding)
 - Seuils par tag au lieu d'un seuil global
 - Registre de modèles (MLflow), monitoring, ré-entraînement planifié (voir README §6)
+
+## 9. Mise en ligne et prise en main (fait)
+
+- Repo public : https://github.com/sonygastro/From_poc_to_prod
+- Installation pour tous : `requirements.txt` (TF-IDF + API), `requirements-dl.txt` (+ BERT),
+  `requirements-dev.txt` (+ tests, notebook) — générés depuis `uv.lock` (`make requirements`)
+- uv reste l'outil principal (plus rapide que Poetry, gère la version de Python, format standard)
+- CI GitHub Actions, 2 jobs :
+  - `test` : lockfile et requirements synchronisés, lint, tests, scores du modèle ML reproduits
+  - `docker` : build de l'image + appel réel de l'API (`/health`, `/predict`)
+- Vérifié : clone neuf + installation pip seule (Python 3.14) → tests OK, prédictions OK

@@ -9,8 +9,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           version: "0.13.0"  # same as local / Dockerfile: exports must be byte-identical
       - name: Install (without the deep-learning extra)
@@ -23,3 +23,21 @@ jobs:
         run: uv run pytest
       - name: Saved ML model reproduces its reported metrics
         run: uv run python -m so_tagger.evaluate models/franklin_kalfadang_tfidf_logreg
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t so-tagger .
+      - name: Start the API container
+        run: docker run -d --name api -p 8000:8000 so-tagger
+      - name: Smoke test the API
+        run: |
+          for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 1; done
+          curl -sf -X POST localhost:8000/predict -H 'Content-Type: application/json' \
+               -d '{"titles": ["How to use LINQ group by in C#"]}' | tee response.json
+          grep -q '"tag":"c#"' response.json
+      - name: Container logs
+        if: always()
+        run: docker logs api
