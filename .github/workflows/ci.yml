@@ -11,6 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.0"  # same as local / Dockerfile: exports must be byte-identical
       - name: Install (without the deep-learning extra)
         run: uv sync
       - name: Lockfile and requirements files are up to date
