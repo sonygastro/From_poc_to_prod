@@ -13,6 +13,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Install (without the deep-learning extra)
         run: uv sync
+      - name: Lockfile and requirements files are up to date
+        run: uv lock --check && make requirements && git diff --exit-code -- 'requirements*.txt'
       - name: Lint
         run: uv run ruff check src tests && uv run ruff format --check src tests
       - name: Tests

@@ -100,41 +100,90 @@ Métriques complètes et historique d'entraînement : [`reports/`](reports/).
 ├── reports/                             métriques de chaque entraînement (JSON)
 ├── tests/                               tests unitaires et d'API (pytest)
 ├── Dockerfile · Makefile · .github/workflows/ci.yml
-└── pyproject.toml · uv.lock             dépendances figées → environnement reproductible
+├── pyproject.toml · uv.lock             dépendances (source de vérité) et versions figées
+└── requirements*.txt                    les mêmes versions, pour pip (générés depuis uv.lock)
 ```
 
 Chaque modèle implémente la même interface (`predict_proba`, `predict`, `save`, `load_model`) :
 l'entraînement, l'évaluation et l'API ne savent pas quel modèle ils manipulent.
 
-## 5. Utilisation
+## 5. Démarrage rapide
 
-Prérequis : [uv](https://docs.astral.sh/uv/) (gère Python 3.12 et les dépendances).
+Prérequis : **git** et **Python ≥ 3.11** (3.12 recommandé).
 
 ```bash
-make install        # uv sync --extra dl
-make test           # 21 tests rapides (pytest -m slow pour le test BERT)
-
-make train-ml       # python -m so_tagger.train ml
-make train-bert     # python -m so_tagger.train bert   (GPU / Apple MPS si disponible)
-make evaluate       # recharge les modèles depuis le disque et recalcule les scores de test
-
-uv run python -m so_tagger.predict "How to use LINQ group by in C#"
-#   -> c# (1.00), linq (0.89)
-uv run python -m so_tagger.predict --model models/franklin_kalfadang_bert "Center a div with CSS"
+git clone https://github.com/sonygastro/From_poc_to_prod.git
+cd From_poc_to_prod
 ```
 
-**API**
+### Option A — avec pip (aucun outil à installer)
 
 ```bash
-make serve          # http://localhost:8000/docs
+python -m venv .venv
+source .venv/bin/activate          # Windows : .venv\Scripts\activate
+pip install -r requirements.txt    # choisir le fichier selon le besoin, voir ci-dessous
+```
+
+| Fichier | Contenu | Pour |
+|---|---|---|
+| `requirements.txt` | modèle TF-IDF, prédiction, API (léger, sans torch) | utiliser le modèle recommandé |
+| `requirements-dl.txt` | + torch et transformers (~1 Go) | utiliser ou ré-entraîner BERT |
+| `requirements-dev.txt` | + pytest, ruff, Jupyter | lancer les tests et le notebook |
+
+Ces fichiers sont générés depuis `uv.lock` : mêmes versions exactes, quel que soit l'outil.
+
+### Option B — avec uv (recommandé, plus rapide)
+
+[uv](https://docs.astral.sh/uv/) installe lui-même la bonne version de Python et les dépendances figées :
+
+```bash
+uv sync                 # socle + outils de dev
+uv sync --extra dl      # + torch / transformers pour BERT
+```
+
+Préfixer ensuite les commandes par `uv run` (ex. `uv run python -m so_tagger.predict "..."`).
+
+### Commandes
+
+```bash
+# Prédire des tags
+python -m so_tagger.predict "How to use LINQ group by in C#"
+#   -> c# (1.00), linq (0.89)
+python -m so_tagger.predict --model models/franklin_kalfadang_bert "Center a div with CSS"
+
+# Vérifier que les modèles livrés reproduisent les scores du README
+python -m so_tagger.evaluate models/franklin_kalfadang_tfidf_logreg models/franklin_kalfadang_bert
+
+# Ré-entraîner (écrase les modèles dans models/ et les rapports dans reports/)
+python -m so_tagger.train ml
+python -m so_tagger.train bert     # GPU NVIDIA ou Apple MPS utilisé si disponible
+
+# Tests
+pytest                             # 21 tests rapides
+pytest -m slow                     # + test BERT (télécharge un mini-modèle)
+```
+
+Avec uv, les mêmes commandes existent en raccourcis dans le `Makefile` :
+`make install`, `make test`, `make train-ml`, `make train-bert`, `make evaluate`, `make serve`.
+
+### API
+
+```bash
+uvicorn so_tagger.api:app --port 8000     # documentation interactive : http://localhost:8000/docs
 curl -X POST localhost:8000/predict -H 'Content-Type: application/json' \
      -d '{"titles": ["How to use LINQ group by in C#"]}'
 # {"model":"tfidf_logreg","predictions":[[{"tag":"c#","score":0.9981},{"tag":"linq","score":0.8942}]]}
 ```
 
-Le modèle servi se choisit avec `SO_TAGGER_MODEL_DIR` (TF-IDF par défaut).
+Le modèle servi se choisit avec la variable `SO_TAGGER_MODEL_DIR` (TF-IDF par défaut).
 
-**Docker** (image légère, modèle TF-IDF, sans torch) : `make docker`.
+**Docker** (image légère, modèle TF-IDF, sans torch) :
+`docker build -t so-tagger . && docker run -p 8000:8000 so-tagger`
+
+### Mettre à jour les dépendances
+
+`pyproject.toml` est la source de vérité. Après un changement de dépendance :
+`uv lock && make requirements` (régénère les trois fichiers ; la CI vérifie qu'ils sont à jour).
 
 ## 6. Du POC à la production
 
@@ -145,7 +194,7 @@ Ce qui est **déjà en place** dans ce repo :
 | Code organisé | package `src/so_tagger`, une responsabilité par module |
 | Gestion de versions | git + GitHub |
 | Bonnes pratiques | interface commune aux modèles, config centralisée, pas de fuite de données |
-| Portable et reproductible | `uv.lock`, seeds fixés, `evaluate` reproduit les scores depuis le disque |
+| Portable et reproductible | `uv.lock` + `requirements*.txt`, seeds fixés, `evaluate` reproduit les scores depuis le disque |
 | Notebooks limités à l'exploration | un seul notebook, toute la logique est dans le package |
 | Tests | données, métriques, tokenisation, sauvegarde/chargement, API |
 | Automatisation | Makefile + CI GitHub Actions (lint, tests, vérification du modèle) |

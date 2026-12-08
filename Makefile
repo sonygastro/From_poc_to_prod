@@ -1,7 +1,12 @@
-.PHONY: install train-ml train-bert evaluate test lint serve docker
+.PHONY: install requirements train-ml train-bert evaluate test lint serve docker
 
 install:        ## install everything (incl. torch / transformers)
 	uv sync --extra dl
+
+requirements:   ## regenerate the pip requirements files from uv.lock
+	uv export --no-hashes --no-annotate --no-dev -o requirements.txt -q
+	uv export --no-hashes --no-annotate --no-dev --extra dl -o requirements-dl.txt -q
+	uv export --no-hashes --no-annotate -o requirements-dev.txt -q
 
 train-ml:       ## train + evaluate the TF-IDF / logistic regression model
 	uv run python -m so_tagger.train ml
