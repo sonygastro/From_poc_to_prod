@@ -17,8 +17,9 @@ from so_tagger.metrics import evaluate
 from so_tagger.models import load_model
 from so_tagger.models.base import METADATA_FILE
 
-# Reported metrics are rounded to 4 decimals; leave room for float noise across platforms.
-TOLERANCE = 1e-3
+# Both sides are rounded to 4 decimals: allow one flip of the last digit (float noise
+# across platforms, e.g. BERT f1_macro 0.4926 vs 0.4927), nothing more.
+METRIC_TOLERANCE = 1.5e-4
 
 
 def evaluate_saved(model_dir: Path, data_path: Path = DATA_PATH) -> dict[str, float]:
@@ -28,6 +29,18 @@ def evaluate_saved(model_dir: Path, data_path: Path = DATA_PATH) -> dict[str, fl
     test = model.label_space.keep_covered(test)
     y_test = model.label_space.encode(test["tags"])
     return evaluate(y_test, model.predict_proba(test["title"].tolist()), model.threshold)
+
+
+def unreproduced_metrics(model_dir: Path, scores: dict[str, float]) -> list[str]:
+    """Recomputed scores that don't match the test_metrics saved in metadata.json."""
+    reported = json.loads((model_dir / METADATA_FILE).read_text()).get("test_metrics")
+    if not reported:
+        return [f"{model_dir.name}: no test_metrics in {METADATA_FILE}"]
+    return [
+        f"{model_dir.name}: {m} reported {reported.get(m)} but reproduced {value}"
+        for m, value in scores.items()
+        if m not in reported or abs(value - reported[m]) > METRIC_TOLERANCE
+    ]
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -43,15 +56,7 @@ def main(argv: list[str] | None = None) -> None:
     for name, scores in rows.items():
         print(f"{name:<{width}}  " + "  ".join(f"{scores[m]:>15.4f}" for m in metrics))
 
-    errors = []
-    for model_dir in args.model_dirs:
-        reported = json.loads((model_dir / METADATA_FILE).read_text())["test_metrics"]
-        scores = rows[model_dir.name]
-        errors += [
-            f"{model_dir.name}: {m} reported {value} but reproduced {scores[m]}"
-            for m, value in reported.items()
-            if abs(scores[m] - value) > TOLERANCE
-        ]
+    errors = [e for d in args.model_dirs for e in unreproduced_metrics(d, rows[d.name])]
     if errors:
         raise SystemExit("Metrics not reproduced:\n" + "\n".join(errors))
 
