@@ -1,5 +1,9 @@
 # CLAUDE.md
 
+## Data leakage
+
+Fit every target-derived statistic on train and tune on validation: the tag vocabulary (`LabelSpace.from_train` on `split.train`), decision thresholds (`tune_threshold` on val), hyperparameters and early stopping (val scores). The test split is read once, for the final `test_metrics` that `so_tagger.evaluate` checks: a number computed on test is a report, never an input. Leakage inflates exactly the metrics the CI gate trusts.
+
 ## Agent skills
 
 ### Issue tracker
