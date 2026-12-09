@@ -223,7 +223,8 @@ un dossier de type de modèle sert sa version de production, un dossier de versi
 (pour essayer une candidate : `SO_TAGGER_MODEL_DIRS=models/franklin_kalfadang_tfidf_logreg/<identifiant>`).
 Un modèle qui ne peut pas être chargé (BERT sans torch) est ignoré.
 
-**Docker** (image légère, modèle TF-IDF, sans torch) :
+**Docker** (image légère, sans torch) : l'image ne contient que la version de production du modèle
+TF-IDF, lue dans son pointeur pendant le build. Le conteneur écoute sur `$PORT` s'il est défini, sinon sur 8000.
 `docker build -t so-tagger . && docker run -p 8000:8000 so-tagger`
 
 ### Mettre à jour les dépendances
