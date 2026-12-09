@@ -24,7 +24,7 @@ test:
 	uv run pytest
 
 lint:
-	uv run ruff check src tests && uv run ruff format --check src tests
+	uv run ruff check src tests scripts && uv run ruff format --check src tests scripts
 
 serve:          ## start the API on http://localhost:8000/docs
 	uv run uvicorn so_tagger.api:app --reload --port 8000
