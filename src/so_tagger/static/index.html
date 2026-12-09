@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StackOverflow Tag Predictor</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9;
+    --surface: #ffffff;
+    --text: #191919;
+    --text-2: #666666;
+    --grid: #e7e7e7;
+    --axis: #c2c2c2;
+    --border: rgba(11, 11, 11, 0.10);
+    --none: #c9c9c9;
+    --m1: #257de0;   /* TF-IDF  : categorical slot 1 */
+    --m2: #f47230;   /* BERT    : categorical slot 2 */
+    --both: #00b894; /* the two : categorical slot 3 */
+    --error: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b;
+      --surface: #191919;
+      --text: #efefef;
+      --text-2: #9c9c9c;
+      --grid: #303030;
+      --axis: #474747;
+      --border: rgba(255, 255, 255, 0.10);
+      --none: #4a4a4a;
+      --m1: #338ced;
+      --m2: #e76624;
+      --both: #00a888;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 48px; }
+  header h1 { font-size: 24px; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--text-2); }
+  header a { color: inherit; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 20px;
+  }
+  .card h2 { font-size: 16px; margin: 0 0 4px; }
+  .card .sub { color: var(--text-2); font-size: 13px; margin: 0 0 16px; }
+
+  form { margin-top: 24px; }
+  .ask { display: flex; gap: 8px; }
+  .ask input {
+    flex: 1; font: inherit; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid var(--axis); background: var(--surface); color: var(--text);
+  }
+  button { font: inherit; cursor: pointer; }
+  .primary {
+    padding: 10px 18px; border-radius: 8px; border: 0; background: var(--text); color: var(--surface);
+    font-weight: 600;
+  }
+  .examples { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .examples span { color: var(--text-2); font-size: 13px; margin-right: 4px; }
+  .examples button {
+    font-size: 13px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: transparent; color: var(--text-2);
+  }
+  .examples button:hover { color: var(--text); border-color: var(--axis); }
+
+  .toolbar { display: flex; align-items: center; gap: 12px; margin: 24px 0 12px; flex-wrap: wrap; }
+  .toolbar .label { color: var(--text-2); font-size: 13px; }
+  .segmented {
+    display: inline-flex; padding: 3px; border-radius: 10px; background: var(--grid); gap: 2px;
+  }
+  .segmented button {
+    display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 8px;
+    padding: 6px 14px; background: transparent; color: var(--text-2);
+  }
+  .segmented button[aria-pressed="true"] {
+    background: var(--surface); color: var(--text); font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+  #status { color: var(--text-2); font-size: 13px; }
+  #status.error { color: var(--error); }
+
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; min-height: 34px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px;
+    border: 1px solid var(--border); border-radius: 999px; font-weight: 600;
+  }
+  .chip small { font-weight: 400; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+  .bars { display: grid; grid-template-columns: max-content 1fr 3.2em; gap: 6px 10px; align-items: center; }
+  .bars .tag { font-size: 13px; text-align: right; }
+  .bars .val { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .track { position: relative; height: 14px; }
+  .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; min-width: 2px; }
+  .thr { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed var(--text-2); }
+  .bars-legend { color: var(--text-2); font-size: 12px; margin-top: 10px; }
+
+  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 20px; }
+  .metric { border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+  .metric .name { color: var(--text-2); font-size: 12px; }
+  .metric .value { font-size: 20px; font-weight: 600; }
+  .metric .other { color: var(--text-2); font-size: 12px; }
+  .metrics-title { margin: 24px 0 0; font-size: 13px; color: var(--text-2); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-2); margin-bottom: 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend .dot { width: 9px; height: 9px; border-radius: 50%; }
+  .plot { position: relative; }
+  .plot svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .plot text { font-size: 11px; fill: var(--text-2); }
+  .plot text.point-label { fill: var(--text); font-size: 12px; }
+  .tooltip {
+    position: absolute; pointer-events: none; background: var(--surface); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15); white-space: nowrap; display: none; z-index: 2;
+  }
+  .tooltip b { display: block; margin-bottom: 2px; }
+  .tooltip .row { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+  .empty { color: var(--text-2); font-size: 14px; padding: 40px 0; text-align: center; }
+
+  details { margin-top: 12px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--text-2); }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
+  th { color: var(--text-2); font-weight: 500; }
+  td.num, th.num { text-align: right; }
+  .table-wrap { max-height: 280px; overflow: auto; }
+
+  .upload { margin-top: 16px; }
+  .upload code { font-size: 12px; }
+  .drop {
+    position: relative; display: flex; align-items: center; justify-content: center; gap: 8px;
+    border: 1.5px dashed var(--axis); border-radius: 10px; padding: 24px; cursor: pointer;
+    color: var(--text-2); text-align: center;
+  }
+  .drop:hover, .drop.over { border-color: var(--text); color: var(--text); }
+  .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .drop u { color: var(--text); }
+  #file-status { margin-top: 10px; font-size: 13px; color: var(--text-2); }
+  #file-status.error { color: var(--error); }
+  .file-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 16px 0 8px; }
+  .file-bar p { margin: 0; flex: 1; min-width: 260px; font-size: 13px; color: var(--text-2); }
+  .file-bar p b { color: var(--text); font-weight: 600; }
+  .file-bar input {
+    font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 8px; width: 200px;
+    border: 1px solid var(--axis); background: var(--surface); color: var(--text);
+  }
+  .secondary {
+    font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--axis);
+    background: transparent; color: var(--text);
+  }
+  .secondary:hover { border-color: var(--text); }
+  .results-wrap { max-height: 520px; overflow: auto; border: 1px solid var(--grid); border-radius: 8px; }
+  .results-wrap table { margin: 0; font-size: 13px; }
+  .results-wrap th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+  .results-wrap th .swatch { margin-right: 6px; }
+  .results-wrap td { vertical-align: top; }
+  .results-wrap tbody tr { cursor: pointer; }
+  .results-wrap tbody tr:hover { background: var(--page); }
+  .results-wrap .n { color: var(--text-2); width: 3em; }
+  .results-wrap .score { color: var(--text-2); }
+  .results-wrap .agree { width: 4em; color: var(--text-2); }
+  .file-note { font-size: 12px; color: var(--text-2); margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>StackOverflow Tag Predictor</h1>
+    <p>Écrivez le titre d'une question : les modèles suggèrent ses tags parmi les 50 plus fréquents.
+      · <a href="/docs">API</a></p>
+  </header>
+
+  <form id="ask-form" class="card">
+    <div class="ask">
+      <input id="title" name="title" maxlength="300" autocomplete="off"
+             aria-label="Titre de la question" placeholder="Titre de la question…"
+             value="How to use LINQ group by in C#">
+      <button class="primary" type="submit">Prédire</button>
+    </div>
+    <div class="examples" id="examples"><span>Exemples :</span></div>
+  </form>
+
+  <div class="toolbar">
+    <span class="label">Modèle affiché</span>
+    <div class="segmented" id="toggle" role="group" aria-label="Modèle affiché"></div>
+    <span id="status" role="status"></span>
+  </div>
+
+  <div class="grid">
+    <section class="card" aria-labelledby="tags-title">
+      <h2 id="tags-title">Tags suggérés</h2>
+      <p class="sub" id="tags-sub"></p>
+      <div class="chips" id="chips"></div>
+      <div class="bars" id="bars"></div>
+      <div class="bars-legend" id="bars-legend"></div>
+      <p class="metrics-title" id="metrics-title"></p>
+      <div class="metrics" id="metrics"></div>
+    </section>
+
+    <section class="card" aria-labelledby="parity-title">
+      <h2 id="parity-title">Graphe de parité</h2>
+      <p class="sub">Chaque point est un tag. Sur la diagonale, les deux modèles lui donnent le même score ;
+        les pointillés marquent le seuil de décision de chaque modèle.</p>
+      <div id="parity"></div>
+    </section>
+  </div>
+
+  <section class="card upload" aria-labelledby="file-title">
+    <h2 id="file-title">Prédire tout un fichier</h2>
+    <p class="sub">CSV avec une colonne <code>title</code> (sinon la première colonne est utilisée)
+      ou TXT avec un titre par ligne · 5 000 titres et 5 Mo au maximum · un titre en double n'est prédit
+      qu'une fois.</p>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".csv,.txt,text/csv,text/plain">
+      <span>Glissez un fichier ici ou <u>choisissez-le</u></span>
+    </label>
+    <div id="file-status" role="status"></div>
+    <div id="file-results"></div>
+  </section>
+</main>
+
+<script>
+const LABELS = { tfidf_logreg: "TF-IDF + LogReg", bert: "BERT-small" };
+const COLORS = { tfidf_logreg: "var(--m1)", bert: "var(--m2)" };
+const EXAMPLES = [
+  "How to use LINQ group by in C#",
+  "Center a div with CSS",
+  "Python sort a dictionary by value",
+  "Return all results from a mysql row separated by commas",
+  "UITableView custom cell on iPhone",
+];
+const METRICS = [
+  ["f1_micro", "F1-micro"],
+  ["precision_at_1", "Precision@1"],
+  ["recall_at_3", "Recall@3"],
+  ["threshold", "Seuil"],
+];
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const state = { models: [], current: null, result: null };
+const $ = (id) => document.getElementById(id);
+const label = (name) => LABELS[name] || name;
+const color = (name, i) => COLORS[name] || ["var(--m1)", "var(--m2)"][i % 2];
+const fmt = (x) => x.toFixed(2);
+
+function el(tag, attrs = {}, text) {
+  const node = tag.startsWith("svg:")
+    ? document.createElementNS(SVG_NS, tag.slice(4))
+    : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.setAttribute("class", v);
+    else if (k === "style") node.style.cssText = v;
+    else node.setAttribute(k, v);
+  }
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function setStatus(text, isError = false) {
+  $("status").textContent = text;
+  $("status").className = isError ? "error" : "";
+}
+
+/* ---------- model toggle ---------- */
+function renderToggle() {
+  const box = $("toggle");
+  box.replaceChildren();
+  state.models.forEach((m, i) => {
+    const b = el("button", { type: "button", "aria-pressed": String(m.name === state.current) });
+    b.append(el("span", { class: "swatch", style: `background:${color(m.name, i)}` }), label(m.name));
+    b.addEventListener("click", () => { state.current = m.name; renderToggle(); render(); });
+    box.append(b);
+  });
+}
+
+/* ---------- left panel: tags of the selected model ---------- */
+function renderTags() {
+  const i = state.models.findIndex((m) => m.name === state.current);
+  const info = state.models[i];
+  const res = state.result.models.find((m) => m.model === state.current);
+  const c = color(state.current, i);
+
+  $("tags-title").textContent = `Tags suggérés — ${label(state.current)}`;
+  $("tags-sub").textContent =
+    `Retenus : score ≥ seuil (${fmt(res.threshold)}), et au moins un tag par question.`;
+
+  $("chips").replaceChildren(...res.predicted.map((t) => {
+    const chip = el("span", { class: "chip" });
+    chip.append(el("span", { class: "swatch", style: `background:${c}` }), t.tag,
+                el("small", {}, fmt(t.score)));
+    return chip;
+  }));
+
+  const kept = new Set(res.predicted.map((t) => t.tag));
+  const bars = $("bars");
+  bars.replaceChildren();
+  for (const t of res.scores.slice(0, 8)) {
+    const track = el("div", { class: "track", title: `${t.tag} : ${fmt(t.score)}` });
+    track.append(
+      el("div", { class: "fill", style: `width:${t.score * 100}%;background:${kept.has(t.tag) ? c : "var(--none)"}` }),
+      el("div", { class: "thr", style: `left:${res.threshold * 100}%` }),
+    );
+    bars.append(el("div", { class: "tag" }, t.tag), track, el("div", { class: "val" }, fmt(t.score)));
+  }
+  $("bars-legend").textContent =
+    "Les 8 tags les plus probables. En couleur : retenus ; en gris : sous le seuil (pointillés).";
+
+  /* test-set metrics, with the other model for comparison */
+  const others = state.models.filter((m) => m.name !== state.current && m.test_metrics);
+  $("metrics-title").textContent = info.test_metrics
+    ? "Scores sur le jeu de test" : "";
+  $("metrics").replaceChildren(...(info.test_metrics ? METRICS.map(([key, name]) => {
+    const box = el("div", { class: "metric" });
+    box.append(el("div", { class: "name" }, name),
+               el("div", { class: "value" }, fmt(info.test_metrics[key])));
+    for (const o of others) {
+      box.append(el("div", { class: "other" }, `${label(o.name)} : ${fmt(o.test_metrics[key])}`));
+    }
+    return box;
+  }) : []));
+}
+
+/* ---------- right panel: parity plot ---------- */
+function renderParity() {
+  const box = $("parity");
+  box.replaceChildren();
+  const [mx, my] = state.models;
+  if (!my) {
+    box.append(el("p", { class: "empty" },
+      "Un seul modèle est chargé : le graphe de parité demande les deux (BERT nécessite torch)."));
+    return;
+  }
+  const rx = state.result.models.find((m) => m.model === mx.name);
+  const ry = state.result.models.find((m) => m.model === my.name);
+  const scoreY = new Map(ry.scores.map((t) => [t.tag, t.score]));
+  const keptX = new Set(rx.predicted.map((t) => t.tag));
+  const keptY = new Set(ry.predicted.map((t) => t.tag));
+
+  const groups = {
+    both: { name: "Retenu par les deux", fill: "var(--both)" },
+    x: { name: `Retenu par ${label(mx.name)} seul`, fill: color(mx.name, 0) },
+    y: { name: `Retenu par ${label(my.name)} seul`, fill: color(my.name, 1) },
+    none: { name: "Retenu par aucun", fill: "var(--none)" },
+  };
+  const points = rx.scores.filter((t) => scoreY.has(t.tag)).map((t) => {
+    const inX = keptX.has(t.tag), inY = keptY.has(t.tag);
+    return { tag: t.tag, x: t.score, y: scoreY.get(t.tag),
+             group: inX && inY ? "both" : inX ? "x" : inY ? "y" : "none" };
+  });
+
+  const legend = el("div", { class: "legend" });
+  for (const g of Object.values(groups)) {
+    const item = el("span");
+    item.append(el("span", { class: "dot", style: `background:${g.fill}` }), g.name);
+    legend.append(item);
+  }
+
+  const W = 440, H = 400, m = { l: 46, r: 18, t: 12, b: 42 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const sx = (v) => m.l + v * pw, sy = (v) => m.t + (1 - v) * ph;
+  const svg = el("svg:svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
+    "aria-label": `Graphe de parité : score ${label(mx.name)} en abscisse, ${label(my.name)} en ordonnée, un point par tag` });
+
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+    const stroke = v === 0 ? "var(--axis)" : "var(--grid)";
+    svg.append(
+      el("svg:line", { x1: sx(0), x2: sx(1), y1: sy(v), y2: sy(v), stroke, "stroke-width": 1 }),
+      el("svg:line", { x1: sx(v), x2: sx(v), y1: sy(0), y2: sy(1), stroke, "stroke-width": 1 }),
+      el("svg:text", { x: sx(v), y: sy(0) + 16, "text-anchor": "middle" }, String(v)),
+      el("svg:text", { x: sx(0) - 8, y: sy(v) + 4, "text-anchor": "end" }, String(v)),
+    );
+  }
+  svg.append(
+    el("svg:text", { x: sx(0.5), y: H - 4, "text-anchor": "middle" }, `Score ${label(mx.name)}`),
+    el("svg:text", { x: 12, y: sy(0.5), "text-anchor": "middle",
+                     transform: `rotate(-90 12 ${sy(0.5)})` }, `Score ${label(my.name)}`),
+    el("svg:line", { x1: sx(0), y1: sy(0), x2: sx(1), y2: sy(1), stroke: "var(--axis)",
+                     "stroke-width": 1.5, "stroke-dasharray": "2 4" }),
+    el("svg:line", { x1: sx(rx.threshold), x2: sx(rx.threshold), y1: sy(0), y2: sy(1),
+                     stroke: color(mx.name, 0), "stroke-width": 1, "stroke-dasharray": "4 3" }),
+    el("svg:line", { x1: sx(0), x2: sx(1), y1: sy(ry.threshold), y2: sy(ry.threshold),
+                     stroke: color(my.name, 1), "stroke-width": 1, "stroke-dasharray": "4 3" }),
+    el("svg:text", { x: sx(rx.threshold) + 4, y: sy(1) + 10 }, `seuil ${fmt(rx.threshold)}`),
+    el("svg:text", { x: sx(1), y: sy(ry.threshold) - 4, "text-anchor": "end" }, `seuil ${fmt(ry.threshold)}`),
+  );
+
+  const tooltip = el("div", { class: "tooltip" });
+  const order = ["none", "y", "x", "both"]; /* grey first, highlighted points on top */
+  const sorted = [...points].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
+  for (const p of sorted) {
+    const g = groups[p.group];
+    const cx = sx(p.x), cy = sy(p.y);
+    const dot = el("svg:circle", { cx, cy, r: p.group === "none" ? 4 : 5.5, fill: g.fill,
+                                   stroke: "var(--surface)", "stroke-width": 2 });
+    const hit = el("svg:circle", { cx, cy, r: 11, fill: "transparent" });
+    hit.addEventListener("mouseenter", () => {
+      tooltip.replaceChildren(el("b", {}, p.tag));
+      for (const [name, v, i] of [[mx.name, p.x, 0], [my.name, p.y, 1]]) {
+        const row = el("div", { class: "row" });
+        row.append(el("span", { class: "swatch", style: `background:${color(name, i)}` }),
+                   `${label(name)} : ${fmt(v)}`);
+        tooltip.append(row);
+      }
+      tooltip.append(el("div", { style: "color:var(--text-2);margin-top:2px" }, g.name));
+      const scale = box.querySelector("svg").getBoundingClientRect().width / W;
+      tooltip.style.left = `${cx * scale + 12}px`;
+      tooltip.style.top = `${cy * scale + 12}px`;
+      tooltip.style.display = "block";
+      dot.setAttribute("r", Number(dot.getAttribute("r")) + 2);
+    });
+    hit.addEventListener("mouseleave", () => {
+      tooltip.style.display = "none";
+      dot.setAttribute("r", p.group === "none" ? 4 : 5.5);
+    });
+    svg.append(dot, hit);
+  }
+
+  /* direct labels for the retained tags, nudged apart vertically */
+  const labelled = points.filter((p) => p.group !== "none").sort((a, b) => sy(a.y) - sy(b.y));
+  const placed = [];
+  for (const p of labelled) {
+    const right = sx(p.x) < sx(1) - 90;
+    let y = sy(p.y) + 4;
+    let x = right ? sx(p.x) + 9 : sx(p.x) - 9;
+    while (placed.some((q) => Math.abs(q.y - y) < 13 && Math.abs(q.x - x) < 90)) y += 13;
+    placed.push({ x, y });
+    svg.append(el("svg:text", { x, y, class: "point-label",
+                                "text-anchor": right ? "start" : "end" }, p.tag));
+  }
+
+  const plot = el("div", { class: "plot" });
+  plot.append(svg, tooltip);
+
+  /* table view: the same numbers, readable without the chart */
+  const details = el("details");
+  details.append(el("summary", {}, `Tableau des scores (${points.length} tags)`));
+  const table = el("table");
+  const head = el("tr");
+  head.append(el("th", {}, "Tag"), el("th", { class: "num" }, label(mx.name)),
+              el("th", { class: "num" }, label(my.name)), el("th", {}, "Retenu par"));
+  table.append(head);
+  for (const p of [...points].sort((a, b) => Math.max(b.x, b.y) - Math.max(a.x, a.y))) {
+    const row = el("tr");
+    const by = { both: "les deux", x: label(mx.name), y: label(my.name), none: "—" }[p.group];
+    row.append(el("td", {}, p.tag), el("td", { class: "num" }, fmt(p.x)),
+               el("td", { class: "num" }, fmt(p.y)), el("td", {}, by));
+    table.append(row);
+  }
+  const wrap = el("div", { class: "table-wrap" });
+  wrap.append(table);
+  details.append(wrap);
+
+  box.append(legend, plot, details);
+}
+
+function render() {
+  if (!state.result) return;
+  renderTags();
+  renderParity();
+}
+
+/* ---------- data ---------- */
+async function predict() {
+  const title = $("title").value.trim();
+  if (!title) { setStatus("Écrivez un titre.", true); return; }
+  setStatus("Prédiction…");
+  try {
+    const response = await fetch("/scores", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+    if (!response.ok) throw new Error(`erreur ${response.status}`);
+    state.result = await response.json();
+    setStatus("");
+    render();
+  } catch (err) {
+    setStatus(`La prédiction a échoué (${err.message}).`, true);
+  }
+}
+
+/* ---------- file upload ---------- */
+const MAX_SHOWN_ROWS = 500;
+const fileState = { data: null };
+
+function setFileStatus(text, isError = false) {
+  $("file-status").textContent = text;
+  $("file-status").className = isError ? "error" : "";
+}
+
+async function uploadFile(file) {
+  if (!file) return;
+  setFileStatus(`Prédiction de « ${file.name} »…`);
+  $("file-results").replaceChildren();
+  const body = new FormData();
+  body.append("file", file);
+  try {
+    const response = await fetch("/predict-file", { method: "POST", body });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(typeof payload.detail === "string" ? payload.detail : `erreur ${response.status}`);
+    }
+    fileState.data = payload;
+    setFileStatus("");
+    renderFileResults();
+  } catch (err) {
+    setFileStatus(`Le fichier n'a pas pu être prédit : ${err.message}`, true);
+  } finally {
+    $("file").value = ""; /* the same file can be sent again */
+  }
+}
+
+const tagSet = (tags) => tags.map((t) => t.tag).sort().join("\n");
+const plural = (n, word) => `${n.toLocaleString("fr-FR")} ${word}${n > 1 ? "s" : ""}`;
+
+function renderFileResults() {
+  const d = fileState.data;
+  const names = d.models;
+  const agree = (row) => tagSet(row.predictions[names[0]]) === tagSet(row.predictions[names[1]]);
+
+  const summary = el("p");
+  summary.append(el("b", {}, d.filename || "fichier"), ` · ${plural(d.n_titles, "titre")}`);
+  if (d.n_duplicates) summary.append(` (${plural(d.n_duplicates, "doublon")} ignoré${d.n_duplicates > 1 ? "s" : ""})`);
+  if (names.length === 2) {
+    const share = Math.round((100 * d.rows.filter(agree).length) / d.rows.length);
+    summary.append(` · les deux modèles proposent exactement les mêmes tags pour ${share} % des titres`);
+  }
+  const filter = el("input", { type: "search", placeholder: "Filtrer (titre ou tag)…",
+                               "aria-label": "Filtrer les résultats" });
+  const download = el("button", { type: "button", class: "secondary" }, "Télécharger en CSV");
+  download.addEventListener("click", downloadResults);
+  const bar = el("div", { class: "file-bar" });
+  bar.append(summary, filter, download);
+
+  const table = el("table");
+  const head = el("tr");
+  head.append(el("th", { class: "n" }, "#"), el("th", {}, "Titre"));
+  for (const name of names) {
+    const th = el("th");
+    const i = state.models.findIndex((m) => m.name === name);
+    th.append(el("span", { class: "swatch", style: `background:${color(name, i)}` }), label(name));
+    head.append(th);
+  }
+  if (names.length === 2) head.append(el("th", { class: "agree" }, "Accord"));
+  const thead = el("thead");
+  thead.append(head);
+  const tbody = el("tbody");
+  table.append(thead, tbody);
+  const wrap = el("div", { class: "results-wrap" });
+  wrap.append(table);
+  const note = el("p", { class: "file-note" });
+
+  const renderRows = () => {
+    const q = filter.value.trim().toLowerCase();
+    const matches = d.rows
+      .map((row, index) => ({ row, index }))
+      .filter(({ row }) => !q || row.title.toLowerCase().includes(q)
+        || names.some((n) => row.predictions[n].some((t) => t.tag.toLowerCase() === q)));
+    tbody.replaceChildren(...matches.slice(0, MAX_SHOWN_ROWS).map(({ row, index }) => {
+      const tr = el("tr", { title: "Analyser ce titre en détail" });
+      tr.append(el("td", { class: "n" }, String(index + 1)), el("td", {}, row.title));
+      for (const name of names) {
+        const td = el("td");
+        row.predictions[name].forEach((t, k) => {
+          if (k) td.append(" · ");
+          td.append(t.tag, " ", el("span", { class: "score" }, fmt(t.score)));
+        });
+        tr.append(td);
+      }
+      if (names.length === 2) tr.append(el("td", { class: "agree" }, agree(row) ? "oui" : "non"));
+      tr.addEventListener("click", () => {
+        $("title").value = row.title.slice(0, 300);
+        predict();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+      return tr;
+    }));
+    note.textContent = (matches.length > MAX_SHOWN_ROWS
+      ? `${MAX_SHOWN_ROWS} premières lignes affichées sur ${matches.length.toLocaleString("fr-FR")} ; le CSV téléchargé contient tout. `
+      : q ? `${plural(matches.length, "ligne")} sur ${d.rows.length.toLocaleString("fr-FR")}. ` : "")
+      + "Cliquez une ligne pour voir ses scores et le graphe de parité.";
+  };
+  filter.addEventListener("input", renderRows);
+  renderRows();
+  $("file-results").replaceChildren(bar, wrap, note);
+}
+
+function downloadResults() {
+  const d = fileState.data;
+  const quote = (v) => `"${String(v).replace(/"/g, '""')}"`;
+  const header = ["title", ...d.models.flatMap((n) => [`${n}_tags`, `${n}_scores`])];
+  const lines = [header.map(quote).join(",")];
+  for (const row of d.rows) {
+    const cells = [row.title, ...d.models.flatMap((n) => [
+      row.predictions[n].map((t) => t.tag).join(";"),
+      row.predictions[n].map((t) => t.score.toFixed(4)).join(";"),
+    ])];
+    lines.push(cells.map(quote).join(","));
+  }
+  /* BOM so that Excel opens the UTF-8 file correctly */
+  const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const link = el("a", { href: URL.createObjectURL(blob),
+    download: `${(d.filename || "fichier").replace(/\.[^.]*$/, "")}_predictions.csv` });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function setupUpload() {
+  const drop = $("drop");
+  $("file").addEventListener("change", (e) => uploadFile(e.target.files[0]));
+  for (const type of ["dragenter", "dragover"]) {
+    drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.add("over"); });
+  }
+  for (const type of ["dragleave", "drop"]) {
+    drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.remove("over"); });
+  }
+  drop.addEventListener("drop", (e) => uploadFile(e.dataTransfer.files[0]));
+}
+
+async function init() {
+  setupUpload();
+  for (const text of EXAMPLES) {
+    const b = el("button", { type: "button" }, text);
+    b.addEventListener("click", () => { $("title").value = text; predict(); });
+    $("examples").append(b);
+  }
+  $("ask-form").addEventListener("submit", (e) => { e.preventDefault(); predict(); });
+  try {
+    state.models = await (await fetch("/models")).json();
+  } catch (err) {
+    setStatus("API injoignable.", true);
+    return;
+  }
+  state.current = state.models[0].name;
+  renderToggle();
+  predict();
+}
+
+init();
+</script>
+</body>
+</html>

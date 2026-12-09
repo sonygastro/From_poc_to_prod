@@ -1,6 +1,6 @@
 # Micro-service image serving the TF-IDF model (light: no torch).
 # Build:  docker build -t so-tagger .
-# Run:    docker run -p 8000:8000 so-tagger   ->  http://localhost:8000/docs
+# Run:    docker run -p 8000:8000 so-tagger   ->  http://localhost:8000/
 FROM python:3.12-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.0 /uv /bin/uv

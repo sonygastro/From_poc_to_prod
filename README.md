@@ -95,7 +95,8 @@ Métriques complètes et historique d'entraînement : [`reports/`](reports/).
 │   ├── train.py                         CLI : entraîner, évaluer, sauvegarder
 │   ├── evaluate.py                      CLI : ré-évaluer un modèle sauvegardé depuis le disque
 │   ├── predict.py                       CLI : prédire des tags
-│   └── api.py                           micro-service FastAPI
+│   ├── api.py                           micro-service FastAPI
+│   └── static/index.html                page de test (tags, bascule de modèle, graphe de parité)
 ├── models/franklin_kalfadang_*/         modèles entraînés + metadata.json (classes, seuil, scores)
 ├── reports/                             métriques de chaque entraînement (JSON)
 ├── tests/                               tests unitaires et d'API (pytest)
@@ -169,13 +170,24 @@ Avec uv, les mêmes commandes existent en raccourcis dans le `Makefile` :
 ### API
 
 ```bash
-uvicorn so_tagger.api:app --port 8000     # documentation interactive : http://localhost:8000/docs
+uvicorn so_tagger.api:app --port 8000     # page de test : http://localhost:8000/  ·  doc : /docs
 curl -X POST localhost:8000/predict -H 'Content-Type: application/json' \
      -d '{"titles": ["How to use LINQ group by in C#"]}'
 # {"model":"tfidf_logreg","predictions":[[{"tag":"c#","score":0.9981},{"tag":"linq","score":0.8942}]]}
 ```
 
-Le modèle servi se choisit avec la variable `SO_TAGGER_MODEL_DIR` (TF-IDF par défaut).
+**Page de test** (`http://localhost:8000/`) : on tape un titre, on voit les tags suggérés et leurs scores,
+on bascule d'un modèle à l'autre, et un **graphe de parité** compare les scores des deux modèles tag par tag
+(un point par tag : sur la diagonale, les deux modèles sont d'accord ; les pointillés marquent leurs seuils).
+
+L'API charge les deux modèles s'ils sont disponibles ; le premier (TF-IDF) est celui par défaut.
+`/predict` accepte un champ `"model"` (`"tfidf_logreg"` ou `"bert"`), `/models` liste les modèles chargés
+avec leurs scores de test, `/scores` renvoie le score de chaque tag pour chaque modèle.
+`/predict-file` prédit tout un fichier envoyé (CSV avec une colonne `title`, ou TXT avec un titre par
+ligne ; 5 000 titres au maximum) : `curl -F file=@questions.csv localhost:8000/predict-file`.
+La page de test propose le même envoi de fichier, avec un tableau filtrable et un export CSV des résultats.
+Les modèles servis se choisissent avec `SO_TAGGER_MODEL_DIRS` (dossiers séparés par des virgules).
+Un modèle qui ne peut pas être chargé (BERT sans torch) est ignoré.
 
 **Docker** (image légère, modèle TF-IDF, sans torch) :
 `docker build -t so-tagger . && docker run -p 8000:8000 so-tagger`

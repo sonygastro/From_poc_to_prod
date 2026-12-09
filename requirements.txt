@@ -18,6 +18,7 @@ pandas==3.1.2
 pydantic==2.14.4
 pydantic-core==2.50.5
 python-dateutil==4.0.0
+python-multipart==0.0.34
 scikit-learn==1.9.1
 scipy==1.17.1 ; python_full_version < '3.12'
 scipy==1.18.1 ; python_full_version >= '3.12'
