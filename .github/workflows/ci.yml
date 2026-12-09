@@ -18,7 +18,7 @@ jobs:
       - name: Lockfile and requirements files are up to date
         run: uv lock --check && make requirements && git diff --exit-code -- 'requirements*.txt'
       - name: Lint
-        run: uv run ruff check src tests && uv run ruff format --check src tests
+        run: uv run ruff check src tests scripts && uv run ruff format --check src tests scripts
       - name: Tests
         run: uv run pytest
       - name: Saved ML model reproduces its reported metrics
@@ -61,3 +61,38 @@ jobs:
         run: |
           docker logs api
           docker logs api-moved || true
+
+  # Puts the production version online on Render, only for a push to main whose tests and
+  # image passed. Setup (Render service, secret, variable): docs/deploiement-render.md.
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, docker]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-render
+      cancel-in-progress: false
+    env:
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      RENDER_PUBLIC_URL: ${{ vars.RENDER_PUBLIC_URL }}
+    steps:
+      - name: Skip when Render is not set up
+        if: env.RENDER_DEPLOY_HOOK_URL == ''
+        run: |
+          echo "::warning title=Render deployment skipped::The RENDER_DEPLOY_HOOK_URL secret is not set, nothing was deployed. See docs/deploiement-render.md."
+      - uses: actions/checkout@v7
+        if: env.RENDER_DEPLOY_HOOK_URL != ''
+      - name: Check the public URL variable
+        if: env.RENDER_DEPLOY_HOOK_URL != ''
+        run: |
+          if [ -z "$RENDER_PUBLIC_URL" ]; then
+            echo "::error title=RENDER_PUBLIC_URL missing::Set the repository variable RENDER_PUBLIC_URL to the service URL (docs/deploiement-render.md)."
+            exit 1
+          fi
+      - name: Trigger the Render deploy hook
+        if: env.RENDER_DEPLOY_HOOK_URL != ''
+        run: curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL" -o /dev/null
+      - name: Wait until the public URL serves the production version
+        if: env.RENDER_DEPLOY_HOOK_URL != ''
+        run: |
+          python3 scripts/wait_for_version.py "$RENDER_PUBLIC_URL" \
+            "$(tr -d '[:space:]' < models/franklin_kalfadang_tfidf_logreg/PRODUCTION)" --timeout 300

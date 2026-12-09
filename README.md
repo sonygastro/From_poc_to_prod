@@ -10,6 +10,16 @@ Deux modèles sont livrés, entraînés et évalués selon le même protocole :
 | Machine learning | TF-IDF (mots + caractères) + régression logistique One-vs-Rest | [`models/franklin_kalfadang_tfidf_logreg/`](models/franklin_kalfadang_tfidf_logreg/) |
 | Deep learning | BERT-small fine-tuné, tête multi-label | [`models/franklin_kalfadang_bert/`](models/franklin_kalfadang_bert/) |
 
+### Application en ligne
+
+**URL publique : *URL à venir* (mise en place de Render en cours, voir [#12](https://github.com/sonygastro/From_poc_to_prod/issues/12))**
+— page de test à la racine, documentation de l'API sur `/docs`, sans compte ni installation.
+
+> ⏳ Le service gratuit se met en veille après 15 minutes sans visite : **le premier chargement peut
+> prendre environ une minute**. Ensuite, les réponses sont immédiates.
+
+L'application sert la version de production du modèle TF-IDF, indiquée sur la page et sur `/health`.
+
 ---
 
 ## 1. Le problème
@@ -105,6 +115,8 @@ Métriques complètes et historique d'entraînement : [`reports/`](reports/).
 │                                        empreinte des données, commit)
 ├── reports/                             métriques de chaque version de modèle (JSON)
 ├── tests/                               tests unitaires et d'API (pytest)
+├── scripts/wait_for_version.py          CI : attendre que l'URL publique serve la version de production
+├── docs/                                ADR et mise en place du déploiement
 ├── Dockerfile · Makefile · .github/workflows/ci.yml
 ├── pyproject.toml · uv.lock             dépendances (source de vérité) et versions figées
 └── requirements*.txt                    les mêmes versions, pour pip (générés depuis uv.lock)
@@ -170,7 +182,7 @@ python -m so_tagger.train bert     # GPU NVIDIA ou Apple MPS utilisé si disponi
 python -m so_tagger.promote tfidf_logreg 20261209-121940
 
 # Tests
-pytest                             # 65 tests rapides
+pytest                             # 69 tests rapides
 pytest -m slow                     # + test BERT (télécharge un mini-modèle)
 ```
 
@@ -192,11 +204,16 @@ Vocabulaire : [`GLOSSARY.md`](GLOSSARY.md). Pour chaque type de modèle, le fich
    information et ne décident jamais. Une promotion refusée donne sa raison et ne modifie rien.
 3. **Ouvrir une PR** avec le pointeur modifié et les poids de la nouvelle version, que la promotion a
    ajoutés à git (`git add --force`). Les métadonnées des versions candidates peuvent aussi être committées.
-4. **Merger** : la CI vérifie que la nouvelle version de production reproduit ses métriques.
+4. **Merger** : la CI vérifie que la nouvelle version de production reproduit ses métriques, construit
+   et teste l'image Docker, puis la **met en ligne automatiquement** : le job `deploy` déclenche Render et
+   attend que l'URL publique annonce la nouvelle version sur `/health` (5 minutes au plus).
 
-**Retour arrière** : annuler le commit de promotion (`git revert <commit>`). Le pointeur revient sur
-l'ancienne version, dont les poids sont toujours dans le repo
-([ADR-0001](docs/adr/0001-poids-des-versions-de-production-dans-git.md)).
+**Retour arrière** : annuler le commit de promotion (`git revert <commit>`) et merger ce revert sur `main`.
+Le pointeur revient sur l'ancienne version, dont les poids sont toujours dans le repo
+([ADR-0001](docs/adr/0001-poids-des-versions-de-production-dans-git.md)), et la CI remet cette ancienne
+version en ligne de la même façon. Aucune action n'est nécessaire sur Render.
+
+Mise en place du déploiement (une seule fois) : [`docs/deploiement-render.md`](docs/deploiement-render.md).
 
 ### API
 
@@ -247,11 +264,12 @@ Ce qui est **déjà en place** dans ce repo :
 | Automatisation | Makefile + CI GitHub Actions (lint, tests, vérification du modèle) |
 | Gestion des modèles | versions traçables (données, code, librairies), promotion sur la validation, retour arrière par revert |
 | Micro-service | API FastAPI validée par Pydantic + Dockerfile |
+| Déploiement continu | chaque push sur `main` testé met la version de production en ligne sur Render, vérifiée par la CI |
 
 **Étapes suivantes proposées** pour une vraie mise en production :
 
-1. **Déploiement** : image Docker sur un service managé (Cloud Run, ECS, Azure Container Apps)
-   avec auto-scaling ; le TF-IDF tient sur un petit CPU.
+1. **Hébergement de production** : l'offre gratuite de Render (512 Mo, mise en veille) suffit pour une
+   démonstration ; un vrai service demanderait une instance toujours active avec auto-scaling.
 2. **Registre de modèles externe** (MLflow) : les versions de modèle vivent aujourd'hui dans git
    (ADR-0001) ; un registre externe devient nécessaire dès que les modèles grossissent.
 3. **Monitoring** : latence et erreurs de l'API ; dérive des données (vocabulaire nouveau, nouveaux tags) ;
