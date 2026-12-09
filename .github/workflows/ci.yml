@@ -38,6 +38,26 @@ jobs:
           curl -sf -X POST localhost:8000/predict -H 'Content-Type: application/json' \
                -d '{"titles": ["How to use LINQ group by in C#"]}' | tee response.json
           grep -q '"tag":"c#"' response.json
+      - name: The image serves the production version of the pointer
+        run: |
+          expected=$(tr -d '[:space:]' < models/franklin_kalfadang_tfidf_logreg/PRODUCTION)
+          served=$(curl -sf localhost:8000/health | jq -r .version)
+          echo "pointer: $expected  /health: $served"
+          test "$served" = "$expected"
+      - name: Moving the pointer changes the image, which holds no other version, and PORT is used
+        run: |
+          type_dir=models/franklin_kalfadang_tfidf_logreg
+          cp -r "$type_dir/$(tr -d '[:space:]' < $type_dir/PRODUCTION)" "$type_dir/20990101-000000"
+          echo 20990101-000000 > "$type_dir/PRODUCTION"
+          docker build -t so-tagger-moved .
+          contents=$(docker run --rm --entrypoint ls so-tagger-moved "$type_dir" | LC_ALL=C sort | paste -sd' ')
+          echo "image $type_dir: $contents"
+          test "$contents" = "20990101-000000 PRODUCTION"
+          docker run -d --name api-moved -e PORT=9000 -p 9000:9000 so-tagger-moved
+          for i in $(seq 1 30); do curl -sf localhost:9000/health && break; sleep 1; done
+          test "$(curl -sf localhost:9000/health | jq -r .version)" = 20990101-000000
       - name: Container logs
         if: always()
-        run: docker logs api
+        run: |
+          docker logs api
+          docker logs api-moved || true
