@@ -294,7 +294,7 @@ function renderTags() {
   const c = color(state.current, i);
 
   $("tags-title").textContent = `Tags suggérés — ${label(state.current)}`;
-  $("tags-sub").textContent =
+  $("tags-sub").textContent = (info.version ? `Version ${info.version} · ` : "") +
     `Retenus : score ≥ seuil (${fmt(res.threshold)}), et au moins un tag par question.`;
 
   $("chips").replaceChildren(...res.predicted.map((t) => {

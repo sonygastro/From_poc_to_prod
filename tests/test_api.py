@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from so_tagger.api import create_app, load_available_models
+from so_tagger.registry import POINTER_FILE
 
 
 @pytest.fixture
@@ -11,7 +12,58 @@ def client(toy_model):
 
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok", "model": "tfidf_logreg"}
+    body = client.get("/health").json()
+
+    assert body["status"] == "ok"
+    assert body["model"] == "tfidf_logreg"
+
+
+@pytest.fixture
+def model_type_dir(toy_model, tmp_path):
+    """Production version 20260101-000000, and a candidate 20260201-000000."""
+    type_dir = tmp_path / "franklin_kalfadang_tfidf_logreg"
+    for version in ("20260101-000000", "20260201-000000"):
+        toy_model.save(
+            type_dir / version,
+            extra_metadata={
+                "data_fingerprint": f"data-{version}",
+                "test_metrics": {"f1_micro": 0.5},
+            },
+        )
+    (type_dir / POINTER_FILE).write_text("20260101-000000\n")
+    return type_dir
+
+
+def served_by(directory, monkeypatch):
+    monkeypatch.setenv("SO_TAGGER_MODEL_DIR", str(directory))
+    with TestClient(create_app()) as client:
+        return client.get("/health").json(), client.get("/models").json()
+
+
+def test_health_and_models_show_the_production_version(model_type_dir, monkeypatch):
+    health, models = served_by(model_type_dir, monkeypatch)
+
+    assert health == {
+        "status": "ok",
+        "model": "tfidf_logreg",
+        "version": "20260101-000000",
+        "data_fingerprint": "data-20260101-000000",
+    }
+    assert models == [
+        {
+            "name": "tfidf_logreg",
+            "threshold": 0.3,
+            "test_metrics": {"f1_micro": 0.5},
+            "version": "20260101-000000",
+        }
+    ]
+
+
+def test_an_explicit_candidate_version_is_served_and_shown(model_type_dir, monkeypatch):
+    health, models = served_by(model_type_dir / "20260201-000000", monkeypatch)
+
+    assert health["version"] == "20260201-000000"
+    assert models[0]["version"] == "20260201-000000"
 
 
 def test_predict_returns_one_tag_list_per_title(client):
@@ -38,7 +90,7 @@ def test_home_page_is_served(client):
 
 def test_models_lists_loaded_models(client):
     assert client.get("/models").json() == [
-        {"name": "tfidf_logreg", "threshold": 0.3, "test_metrics": None}
+        {"name": "tfidf_logreg", "threshold": 0.3, "test_metrics": None, "version": None}
     ]
 
 
@@ -68,7 +120,7 @@ def test_models_that_cannot_be_loaded_are_skipped(toy_model, tmp_path):
     loaded = load_available_models([tmp_path / "missing", tmp_path / "toy"])
 
     assert list(loaded) == ["tfidf_logreg"]
-    assert loaded["tfidf_logreg"][1] == {"f1_micro": 0.5}
+    assert loaded["tfidf_logreg"].test_metrics == {"f1_micro": 0.5}
     with pytest.raises(RuntimeError):
         load_available_models([tmp_path / "missing"])
 

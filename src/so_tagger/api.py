@@ -5,8 +5,8 @@
 
 Endpoints:
   GET  /          test page: suggested tags per model + parity plot of the two models
-  GET  /health    liveness, default model
-  GET  /models    loaded models, their threshold and test metrics
+  GET  /health    liveness, default model, its version and data fingerprint
+  GET  /models    loaded models, their version, threshold and test metrics
   POST /predict   suggested tags for a batch of titles (optional "model")
   POST /scores    every tag's score for one title, from every loaded model
   POST /predict-file  suggested tags for every title of an uploaded .csv or .txt file
@@ -23,6 +23,7 @@ import logging
 import os
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
@@ -35,6 +36,7 @@ from so_tagger.config import MODELS_DIR, model_dir_name
 from so_tagger.metrics import binarize
 from so_tagger.models import TagModel, load_model
 from so_tagger.models.base import load_metadata
+from so_tagger.registry import resolve_version_dir
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +69,7 @@ class ModelInfo(BaseModel):
     name: str
     threshold: float
     test_metrics: dict[str, float] | None
+    version: str | None  # model version id; None for a model not loaded from disk
 
 
 class ScoresRequest(BaseModel):
@@ -131,16 +134,34 @@ def model_dirs_from_env() -> list[Path]:
     return [Path(part.strip()) for part in value.split(",") if part.strip()]
 
 
-def load_available_models(directories: Sequence[Path]) -> dict[str, tuple[TagModel, dict | None]]:
-    """Load every model that can be loaded, with its test metrics; skip the others."""
+@dataclass(frozen=True)
+class ServedModel:
+    model: TagModel
+    test_metrics: dict[str, float] | None = None
+    version: str | None = None
+    data_fingerprint: str | None = None
+
+
+def load_available_models(directories: Sequence[Path]) -> dict[str, ServedModel]:
+    """Load every model that can be loaded, with its version and test metrics; skip the others.
+
+    A model type directory serves its production version; a version directory serves itself.
+    """
     loaded = {}
     for directory in directories:
         try:
-            model = load_model(directory)
+            version_dir = resolve_version_dir(directory)
+            model = load_model(version_dir)
         except (FileNotFoundError, ImportError) as exc:
             logger.warning("Model in %s not loaded: %s", directory, exc)
             continue
-        loaded[model.model_type] = (model, load_metadata(directory).get("test_metrics"))
+        metadata = load_metadata(version_dir)
+        loaded[model.model_type] = ServedModel(
+            model,
+            test_metrics=metadata.get("test_metrics"),
+            version=version_dir.name,
+            data_fingerprint=metadata.get("data_fingerprint"),
+        )
     if not loaded:
         raise RuntimeError(f"No model could be loaded from {[str(d) for d in directories]}")
     return loaded
@@ -155,7 +176,7 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
             app.state.models = load_available_models(model_dirs_from_env())
         else:
             injected = [models] if isinstance(models, TagModel) else list(models)
-            app.state.models = {m.model_type: (m, None) for m in injected}
+            app.state.models = {m.model_type: ServedModel(m) for m in injected}
         yield
 
     app = FastAPI(title="StackOverflow Tag Predictor", version="0.2.0", lifespan=lifespan)
@@ -163,24 +184,35 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
     def get_model(name: str | None) -> TagModel:
         served = app.state.models
         if name is None:
-            return next(iter(served.values()))[0]
+            return next(iter(served.values())).model
         if name not in served:
             raise HTTPException(404, f"Unknown model {name!r}; available: {list(served)}")
-        return served[name][0]
+        return served[name].model
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def home() -> str:
         return INDEX_HTML.read_text(encoding="utf-8")
 
     @app.get("/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok", "model": get_model(None).model_type}
+    def health() -> dict[str, str | None]:
+        default = next(iter(app.state.models.values()))
+        return {
+            "status": "ok",
+            "model": default.model.model_type,
+            "version": default.version,
+            "data_fingerprint": default.data_fingerprint,
+        }
 
     @app.get("/models", response_model=list[ModelInfo])
     def list_models() -> list[ModelInfo]:
         return [
-            ModelInfo(name=name, threshold=model.threshold, test_metrics=metrics)
-            for name, (model, metrics) in app.state.models.items()
+            ModelInfo(
+                name=name,
+                threshold=served.model.threshold,
+                test_metrics=served.test_metrics,
+                version=served.version,
+            )
+            for name, served in app.state.models.items()
         ]
 
     @app.post("/predict", response_model=PredictResponse)
@@ -195,7 +227,8 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
     @app.post("/scores", response_model=ScoresResponse)
     def scores(request: ScoresRequest) -> ScoresResponse:
         results = []
-        for name, (model, _) in app.state.models.items():
+        for name, served in app.state.models.items():
+            model = served.model
             proba = model.predict_proba([request.title])
             selected = binarize(proba, model.threshold)[0]  # same rule as /predict
             classes = model.label_space.classes

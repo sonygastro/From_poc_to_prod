@@ -170,7 +170,7 @@ python -m so_tagger.train bert     # GPU NVIDIA ou Apple MPS utilisé si disponi
 python -m so_tagger.promote tfidf_logreg 20261209-121940
 
 # Tests
-pytest                             # 63 tests rapides
+pytest                             # 65 tests rapides
 pytest -m slow                     # + test BERT (télécharge un mini-modèle)
 ```
 
@@ -213,11 +213,14 @@ on bascule d'un modèle à l'autre, et un **graphe de parité** compare les scor
 
 L'API charge les deux modèles s'ils sont disponibles ; le premier (TF-IDF) est celui par défaut.
 `/predict` accepte un champ `"model"` (`"tfidf_logreg"` ou `"bert"`), `/models` liste les modèles chargés
-avec leurs scores de test, `/scores` renvoie le score de chaque tag pour chaque modèle.
+avec leur version et leurs scores de test, `/scores` renvoie le score de chaque tag pour chaque modèle.
+`/health` indique la version servie par défaut et son empreinte des données, que la page de test affiche aussi.
 `/predict-file` prédit tout un fichier envoyé (CSV avec une colonne `title`, ou TXT avec un titre par
 ligne ; 5 000 titres au maximum) : `curl -F file=@questions.csv localhost:8000/predict-file`.
 La page de test propose le même envoi de fichier, avec un tableau filtrable et un export CSV des résultats.
-Les modèles servis se choisissent avec `SO_TAGGER_MODEL_DIRS` (dossiers séparés par des virgules).
+Les modèles servis se choisissent avec `SO_TAGGER_MODEL_DIRS` (dossiers séparés par des virgules) :
+un dossier de type de modèle sert sa version de production, un dossier de version sert cette version
+(pour essayer une candidate : `SO_TAGGER_MODEL_DIRS=models/franklin_kalfadang_tfidf_logreg/<identifiant>`).
 Un modèle qui ne peut pas être chargé (BERT sans torch) est ignoré.
 
 **Docker** (image légère, modèle TF-IDF, sans torch) :
