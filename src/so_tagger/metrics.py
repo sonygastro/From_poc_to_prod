@@ -56,3 +56,35 @@ def tune_threshold(y_true: np.ndarray, proba: np.ndarray) -> float:
         for t in THRESHOLD_GRID
     ]
     return float(THRESHOLD_GRID[int(np.argmax(scores))])
+
+
+def paired_bootstrap_f1_delta(
+    y_new: np.ndarray,
+    pred_new: np.ndarray,
+    y_old: np.ndarray,
+    pred_old: np.ndarray,
+    draws: int = 1000,
+    confidence: float = 0.90,
+    seed: int = 0,
+) -> tuple[float, tuple[float, float]]:
+    """Micro-F1 of the new predictions minus the old ones, and its bootstrap interval.
+
+    Paired: every draw resamples the same posts for both, so the interval measures the
+    gap between the two models, not the noise of each one.
+    """
+
+    def per_post_counts(y: np.ndarray, pred: np.ndarray) -> np.ndarray:
+        tp = (pred * y).sum(axis=1)
+        return np.stack([2 * tp, (pred * (1 - y)).sum(axis=1) + ((1 - pred) * y).sum(axis=1)])
+
+    def f1_micro(counts: np.ndarray) -> np.ndarray:  # 2TP / (2TP + FP + FN)
+        total = counts[0] + counts[1]
+        return np.divide(counts[0], total, out=np.zeros(total.shape), where=total > 0)
+
+    new, old = per_post_counts(y_new, pred_new), per_post_counts(y_old, pred_old)
+    delta = float(f1_micro(new.sum(axis=1)) - f1_micro(old.sum(axis=1)))
+    samples = np.random.default_rng(seed).integers(0, new.shape[1], size=(draws, new.shape[1]))
+    deltas = f1_micro(new[:, samples].sum(axis=2)) - f1_micro(old[:, samples].sum(axis=2))
+    tail = (1 - confidence) / 2 * 100
+    low, high = np.percentile(deltas, [tail, 100 - tail])
+    return delta, (float(low), float(high))
