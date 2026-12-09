@@ -6,6 +6,7 @@ import pytest
 from so_tagger.config import MODELS_DIR, model_dir_name
 from so_tagger.evaluate import main
 from so_tagger.models.base import METADATA_FILE
+from so_tagger.registry import production_dir
 
 SAVED_MODEL = MODELS_DIR / model_dir_name("tfidf_logreg")
 
@@ -41,7 +42,7 @@ def nudge_f1_micro(metadata):
     ],
 )
 def test_evaluate_fails_when_reported_metrics_are_wrong(saved_model_copy, falsify, expected_error):
-    metadata_path = saved_model_copy / METADATA_FILE
+    metadata_path = production_dir(saved_model_copy) / METADATA_FILE
     metadata = json.loads(metadata_path.read_text())
     falsify(metadata)
     metadata_path.write_text(json.dumps(metadata))

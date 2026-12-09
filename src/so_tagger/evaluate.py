@@ -2,20 +2,21 @@
 
     python -m so_tagger.evaluate models/<model_dir> [models/<model_dir> ...]
 
+A model type directory is checked through its production version.
+
 Proves the saved artifacts reproduce the reported numbers (same split, same seed).
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 from so_tagger.config import DATA_PATH, DataConfig
 from so_tagger.data import load_posts, split_posts
 from so_tagger.metrics import evaluate
 from so_tagger.models import load_model
-from so_tagger.models.base import METADATA_FILE
+from so_tagger.models.base import METADATA_FILE, load_metadata
 
 # Both sides are rounded to 4 decimals: allow one flip of the last digit (float noise
 # across platforms, e.g. BERT f1_macro 0.4926 vs 0.4927), nothing more.
@@ -33,7 +34,7 @@ def evaluate_saved(model_dir: Path, data_path: Path = DATA_PATH) -> dict[str, fl
 
 def unreproduced_metrics(model_dir: Path, scores: dict[str, float]) -> list[str]:
     """Recomputed scores that don't match the test_metrics saved in metadata.json."""
-    reported = json.loads((model_dir / METADATA_FILE).read_text()).get("test_metrics")
+    reported = load_metadata(model_dir).get("test_metrics")
     if not reported:
         return [f"{model_dir.name}: no test_metrics in {METADATA_FILE}"]
     return [

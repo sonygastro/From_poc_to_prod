@@ -94,10 +94,14 @@ Métriques complètes et historique d'entraînement : [`reports/`](reports/).
 │   │   └── bert.py                      BERT fine-tuné (torch / transformers)
 │   ├── train.py                         CLI : entraîner, évaluer, sauvegarder
 │   ├── evaluate.py                      CLI : ré-évaluer un modèle sauvegardé depuis le disque
+│   ├── registry.py                      versions de modèle : pointeur de production, empreinte des données
 │   ├── predict.py                       CLI : prédire des tags
 │   ├── api.py                           micro-service FastAPI
 │   └── static/index.html                page de test (tags, bascule de modèle, graphe de parité)
-├── models/franklin_kalfadang_*/         modèles entraînés + metadata.json (classes, seuil, scores)
+├── models/franklin_kalfadang_<type>/    un dossier par type de modèle (voir GLOSSARY.md)
+│   ├── PRODUCTION                       pointeur : identifiant de la version de production
+│   └── <AAAAMMJJ-HHMMSS>/               une version : poids + metadata.json (classes, seuil, scores,
+│                                        empreinte des données, commit)
 ├── reports/                             métriques de chaque entraînement (JSON)
 ├── tests/                               tests unitaires et d'API (pytest)
 ├── Dockerfile · Makefile · .github/workflows/ci.yml
@@ -160,7 +164,7 @@ python -m so_tagger.train ml
 python -m so_tagger.train bert     # GPU NVIDIA ou Apple MPS utilisé si disponible
 
 # Tests
-pytest                             # 21 tests rapides
+pytest                             # 46 tests rapides
 pytest -m slow                     # + test BERT (télécharge un mini-modèle)
 ```
 

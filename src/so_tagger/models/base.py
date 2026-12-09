@@ -13,6 +13,7 @@ import numpy as np
 
 from so_tagger.labels import LabelSpace
 from so_tagger.metrics import binarize
+from so_tagger.registry import resolve_version_dir
 
 METADATA_FILE = "metadata.json"
 
@@ -68,10 +69,18 @@ class TagModel(ABC):
         (directory / METADATA_FILE).write_text(json.dumps(metadata, indent=2))
 
 
+def load_metadata(directory: str | Path) -> dict[str, Any]:
+    """Metadata of a model version; a model type directory gives its production version's."""
+    return json.loads((resolve_version_dir(directory) / METADATA_FILE).read_text())
+
+
 def load_model(directory: str | Path) -> TagModel:
-    """Reload any saved model; the deep-learning stack is only imported when needed."""
-    directory = Path(directory)
-    metadata = json.loads((directory / METADATA_FILE).read_text())
+    """Reload a model version, or the production version of a model type directory.
+
+    The deep-learning stack is only imported when needed.
+    """
+    directory = resolve_version_dir(directory)
+    metadata = load_metadata(directory)
     model_type = metadata["model_type"]
 
     if model_type == "tfidf_logreg":

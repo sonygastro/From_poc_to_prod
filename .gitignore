@@ -16,5 +16,10 @@ dist/
 .vscode/
 .idea/
 
-# Training checkpoints (final models in models/ ARE versioned)
+# Training checkpoints
 checkpoints/
+
+# Model versions: metadata is always versioned, weights only once promoted to production
+# (git add -f at promotion, see docs/adr/0001)
+models/*/*/*
+!models/*/*/metadata.json
