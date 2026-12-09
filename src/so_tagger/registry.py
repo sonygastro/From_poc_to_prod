@@ -16,15 +16,18 @@ import hashlib
 import json
 import platform
 import subprocess
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from so_tagger.config import PROJECT_ROOT, DataConfig
+from so_tagger.metrics import binarize, paired_bootstrap_f1_delta
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from so_tagger.models.base import TagModel
 
 POINTER_FILE = "PRODUCTION"
@@ -133,3 +136,93 @@ def library_versions() -> dict[str, str]:
         with contextlib.suppress(PackageNotFoundError):
             versions[package] = version(package)
     return versions
+
+
+@dataclass(frozen=True)
+class Promotion:
+    """Decision on a candidate version; test metrics are informative only, never decisive."""
+
+    accepted: bool
+    reason: str
+    f1_delta: float | None = None  # validation micro-F1, candidate minus production
+    interval: tuple[float, float] | None = None  # 90 % paired bootstrap interval of f1_delta
+    test_metrics: dict[str, dict] | None = None  # {"candidate": ..., "production": ...}
+    staged: bool = False  # weights added to the git index (git add --force)
+
+
+def promote(
+    type_dir: str | Path, version_id: str, val_posts: pd.DataFrame, val_fingerprint: str
+) -> Promotion:
+    """Make a candidate version the production version, if the promotion rule accepts it.
+
+    ``val_posts`` is the validation split (``title``, ``tags``) the data fingerprint
+    ``val_fingerprint`` describes. A refused promotion changes nothing.
+    """
+    from so_tagger.models.base import METADATA_FILE, load_metadata, load_model
+
+    type_dir = Path(type_dir)
+    candidate_dir = type_dir / version_id
+    if not (candidate_dir / METADATA_FILE).is_file():
+        return Promotion(False, f"unknown version {version_id} in {type_dir}")
+    try:
+        candidate = load_model(candidate_dir)
+    except FileNotFoundError as exc:
+        return Promotion(False, f"weights of {version_id} are not on this machine: {exc}")
+
+    if not (type_dir / POINTER_FILE).exists():
+        return _accept(type_dir, candidate_dir, "first version of this model type")
+
+    production_id = production_version(type_dir)
+    if version_id == production_id:
+        return Promotion(False, f"{version_id} is already the production version")
+    candidate_meta, production_meta = load_metadata(candidate_dir), load_metadata(type_dir)
+    if candidate_meta["data_fingerprint"] != production_meta["data_fingerprint"]:
+        return Promotion(
+            False,
+            f"data fingerprint differs from production version {production_id}: they were not "
+            "trained and validated on the same data. To compare like with like, retrain the "
+            f"production configuration (hyperparams {production_meta.get('hyperparams')}) "
+            "on the new data.",
+        )
+    if val_fingerprint != candidate_meta["data_fingerprint"]:
+        return Promotion(
+            False,
+            f"the validation set given does not come from the data of {version_id}: "
+            "use the same data and split parameters as its training",
+        )
+
+    production = load_model(type_dir)
+    scored = []
+    for model in (candidate, production):
+        covered = model.label_space.keep_covered(val_posts)
+        proba = model.predict_proba(covered["title"].tolist())
+        scored += [model.label_space.encode(covered["tags"]), binarize(proba, model.threshold)]
+    delta, interval = paired_bootstrap_f1_delta(*scored)
+    details = {
+        "f1_delta": delta,
+        "interval": interval,
+        "test_metrics": {
+            "candidate": candidate_meta.get("test_metrics"),
+            "production": production_meta.get("test_metrics"),
+        },
+    }
+    if interval[0] <= 0:
+        return Promotion(
+            False,
+            f"validation F1-micro gap over {production_id} ({delta:+.4f}) is not significantly "
+            f"above 0: the lower bound of its 90 % interval is {interval[0]:+.4f}",
+            **details,
+        )
+    return _accept(type_dir, candidate_dir, f"significantly better than {production_id}", details)
+
+
+def _accept(
+    type_dir: Path, version_dir: Path, reason: str, details: dict | None = None
+) -> Promotion:
+    (type_dir / POINTER_FILE).write_text(f"{version_dir.name}\n")
+    try:
+        _git(version_dir, "add", "--force", "--", ".")
+        staged = True
+    except (OSError, subprocess.CalledProcessError):
+        staged = False
+    return Promotion(True, reason, staged=staged, **(details or {}))

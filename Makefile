@@ -1,4 +1,4 @@
-.PHONY: install requirements train-ml train-bert evaluate test lint serve docker
+.PHONY: install requirements train-ml train-bert promote evaluate test lint serve docker
 
 install:        ## install everything (incl. torch / transformers)
 	uv sync --extra dl
@@ -13,6 +13,9 @@ train-ml:       ## train + evaluate the TF-IDF / logistic regression model
 
 train-bert:     ## fine-tune + evaluate the BERT model (GPU / Apple MPS if available)
 	uv run python -m so_tagger.train bert
+
+promote:        ## promote a candidate version: make promote TYPE=tfidf_logreg VERSION=<id>
+	uv run python -m so_tagger.promote $(TYPE) $(VERSION)
 
 evaluate:       ## re-evaluate saved models from disk
 	uv run python -m so_tagger.evaluate models/franklin_kalfadang_tfidf_logreg models/franklin_kalfadang_bert

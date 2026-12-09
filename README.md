@@ -94,7 +94,8 @@ Métriques complètes et historique d'entraînement : [`reports/`](reports/).
 │   │   └── bert.py                      BERT fine-tuné (torch / transformers)
 │   ├── train.py                         CLI : entraîner, évaluer, sauvegarder
 │   ├── evaluate.py                      CLI : ré-évaluer un modèle sauvegardé depuis le disque
-│   ├── registry.py                      versions de modèle : pointeur de production, empreinte des données
+│   ├── registry.py                      versions de modèle : création, promotion, empreinte des données
+│   ├── promote.py                       CLI : promouvoir une version candidate
 │   ├── predict.py                       CLI : prédire des tags
 │   ├── api.py                           micro-service FastAPI
 │   └── static/index.html                page de test (tags, bascule de modèle, graphe de parité)
@@ -165,13 +166,37 @@ python -m so_tagger.evaluate models/franklin_kalfadang_tfidf_logreg models/frank
 python -m so_tagger.train ml
 python -m so_tagger.train bert     # GPU NVIDIA ou Apple MPS utilisé si disponible
 
+# Promouvoir une version candidate en version de production (voir ci-dessous)
+python -m so_tagger.promote tfidf_logreg 20261209-121940
+
 # Tests
-pytest                             # 54 tests rapides
+pytest                             # 63 tests rapides
 pytest -m slow                     # + test BERT (télécharge un mini-modèle)
 ```
 
 Avec uv, les mêmes commandes existent en raccourcis dans le `Makefile` :
-`make install`, `make test`, `make train-ml`, `make train-bert`, `make evaluate`, `make serve`.
+`make install`, `make test`, `make train-ml`, `make train-bert`, `make evaluate`, `make serve`,
+`make promote TYPE=tfidf_logreg VERSION=<identifiant>`.
+
+### Versions de modèle, promotion et retour arrière
+
+Vocabulaire : [`GLOSSARY.md`](GLOSSARY.md). Pour chaque type de modèle, le fichier
+`models/franklin_kalfadang_<type>/PRODUCTION` désigne la version de production, celle que l'API sert.
+
+1. **Entraîner** : `python -m so_tagger.train ml` crée une version candidate et affiche ses métriques
+   de validation à côté de celles de la version de production.
+2. **Promouvoir** : `python -m so_tagger.promote tfidf_logreg <identifiant>`. La promotion est acceptée
+   seulement si la candidate bat la version de production **sur le jeu de validation**, de façon
+   significative (bootstrap apparié : borne basse de l'intervalle à 90 % de l'écart de F1-micro
+   au-dessus de 0) et avec la même empreinte des données. Les métriques de test sont affichées pour
+   information et ne décident jamais. Une promotion refusée donne sa raison et ne modifie rien.
+3. **Ouvrir une PR** avec le pointeur modifié et les poids de la nouvelle version, que la promotion a
+   ajoutés à git (`git add --force`). Les métadonnées des versions candidates peuvent aussi être committées.
+4. **Merger** : la CI vérifie que la nouvelle version de production reproduit ses métriques.
+
+**Retour arrière** : annuler le commit de promotion (`git revert <commit>`). Le pointeur revient sur
+l'ancienne version, dont les poids sont toujours dans le repo
+([ADR-0001](docs/adr/0001-poids-des-versions-de-production-dans-git.md)).
 
 ### API
 
@@ -216,18 +241,18 @@ Ce qui est **déjà en place** dans ce repo :
 | Notebooks limités à l'exploration | un seul notebook, toute la logique est dans le package |
 | Tests | données, métriques, tokenisation, sauvegarde/chargement, API |
 | Automatisation | Makefile + CI GitHub Actions (lint, tests, vérification du modèle) |
+| Gestion des modèles | versions traçables (données, code, librairies), promotion sur la validation, retour arrière par revert |
 | Micro-service | API FastAPI validée par Pydantic + Dockerfile |
 
 **Étapes suivantes proposées** pour une vraie mise en production :
 
 1. **Déploiement** : image Docker sur un service managé (Cloud Run, ECS, Azure Container Apps)
    avec auto-scaling ; le TF-IDF tient sur un petit CPU.
-2. **Registre de modèles** (MLflow) : versionner chaque modèle avec ses données, hyperparamètres et
-   métriques, plutôt que dans git. Indispensable dès que les modèles grossissent.
+2. **Registre de modèles externe** (MLflow) : les versions de modèle vivent aujourd'hui dans git
+   (ADR-0001) ; un registre externe devient nécessaire dès que les modèles grossissent.
 3. **Monitoring** : latence et erreurs de l'API ; dérive des données (vocabulaire nouveau, nouveaux tags) ;
    qualité en ligne en comparant les tags suggérés aux tags finalement choisis par l'utilisateur.
-4. **Ré-entraînement planifié** sur les nouvelles questions, avec une porte de qualité : le nouveau modèle
-   n'est promu que s'il bat le modèle en production sur un jeu de test commun.
+4. **Ré-entraînement planifié** sur les nouvelles questions, passant par la même règle de promotion.
 5. **Améliorations du modèle** : utiliser le corps de la question (le titre seul plafonne à ~0.57 de F1),
    seuils par tag au lieu d'un seuil global, couvrir plus de tags quand les données le permettent.
 
