@@ -1,10 +1,21 @@
 import dataclasses
+import importlib.util
+import json
+import re
+import subprocess
 
 import pytest
 
 from so_tagger.config import DataConfig
 from so_tagger.models import load_model
-from so_tagger.registry import POINTER_FILE, data_fingerprint, production_version
+from so_tagger.models.base import METADATA_FILE
+from so_tagger.registry import (
+    POINTER_FILE,
+    create_version,
+    data_fingerprint,
+    git_state,
+    production_version,
+)
 
 
 @pytest.fixture
@@ -68,3 +79,69 @@ def test_pointer_to_a_missing_version_is_an_explicit_error(model_type_dir):
 
     with pytest.raises(FileNotFoundError, match="20990101-000000"):
         load_model(model_type_dir)
+
+
+TRAINING_INFO = {
+    "hyperparams": {"C": 10.0},
+    "val_metrics": {"f1_micro": 0.5},
+    "test_metrics": {"f1_micro": 0.4},
+    "data_fingerprint": "abc123",
+}
+
+
+def test_each_training_creates_a_new_version_and_leaves_the_others_intact(
+    model_type_dir, toy_model
+):
+    before = {p: p.read_bytes() for p in model_type_dir.rglob("*") if p.is_file()}
+
+    first = create_version(model_type_dir, toy_model, **TRAINING_INFO)
+    second = create_version(model_type_dir, toy_model, **TRAINING_INFO)
+
+    assert first != second
+    assert re.fullmatch(r"\d{8}-\d{6}", first.name) and re.fullmatch(r"\d{8}-\d{6}", second.name)
+    assert {p: p.read_bytes() for p in before} == before  # older versions and pointer untouched
+    assert production_version(model_type_dir) == "20260101-000000"
+    assert load_model(second).label_space.classes == toy_model.label_space.classes
+
+
+def test_new_version_metadata_is_traceable(tmp_path, toy_model):
+    version_dir = create_version(tmp_path / "type", toy_model, **TRAINING_INFO)
+
+    metadata = json.loads((version_dir / METADATA_FILE).read_text())
+    assert metadata["model_type"] == "tfidf_logreg"
+    assert metadata["classes"] == toy_model.label_space.classes
+    assert metadata["threshold"] == toy_model.threshold
+    for key, value in TRAINING_INFO.items():
+        assert metadata[key] == value
+    assert metadata["trained_at"].replace("-", "").replace(":", "")[:15] == (
+        version_dir.name.replace("-", "T")
+    )
+    assert re.fullmatch(r"[0-9a-f]{40}", metadata["git_commit"])
+    assert isinstance(metadata["git_dirty"], bool)
+    assert {"python", "scikit-learn"} <= set(metadata["libraries"])
+    has_torch = importlib.util.find_spec("torch") is not None
+    assert ("torch" in metadata["libraries"]) == has_torch
+    assert "reconstructed" not in metadata
+
+
+def git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_uncommitted_code_changes_are_flagged(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "train.py").write_text("C = 10\n")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+
+    commit, dirty = git_state(tmp_path)
+    assert re.fullmatch(r"[0-9a-f]{40}", commit) and dirty is False
+
+    (tmp_path / "src" / "train.py").write_text("C = 1\n")
+
+    assert git_state(tmp_path) == (commit, True)
+
+
+def test_git_state_is_unknown_outside_a_repository(tmp_path):
+    assert git_state(tmp_path) == (None, None)
