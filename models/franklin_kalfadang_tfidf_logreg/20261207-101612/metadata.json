@@ -1,5 +1,5 @@
 {
-  "model_type": "bert",
+  "model_type": "tfidf_logreg",
   "classes": [
     "c#",
     "php",
@@ -52,23 +52,30 @@
     "security",
     "user-interface"
   ],
-  "threshold": 0.55,
+  "threshold": 0.2,
   "test_metrics": {
-    "f1_micro": 0.5569,
-    "f1_macro": 0.4927,
-    "precision_micro": 0.62,
-    "recall_micro": 0.5054,
-    "precision_at_1": 0.6399,
-    "recall_at_3": 0.6765,
-    "threshold": 0.55
+    "f1_micro": 0.5681,
+    "f1_macro": 0.528,
+    "precision_micro": 0.6082,
+    "recall_micro": 0.533,
+    "precision_at_1": 0.6434,
+    "recall_at_3": 0.707,
+    "threshold": 0.2
   },
   "hyperparams": {
-    "backbone": "google/bert_uncased_L-4_H-512_A-8",
-    "max_epochs": 30,
-    "best_epoch": 19,
-    "batch_size": 32,
-    "lr": 0.0001,
-    "head_lr": 0.003,
-    "patience": 5
-  }
+    "C": 10.0
+  },
+  "val_metrics": {
+    "f1_micro": 0.5614,
+    "f1_macro": 0.5257,
+    "precision_micro": 0.5945,
+    "recall_micro": 0.5319,
+    "precision_at_1": 0.6228,
+    "recall_at_3": 0.7147,
+    "threshold": 0.2
+  },
+  "data_fingerprint": "b1f6da7c9c6d68c6b5f046d4a1e554fa6bc76a1f0485ff8e75a2f8655a2a62f3",
+  "trained_at": "2026-12-07T10:16:12Z",
+  "git_commit": "3d36024a289ee1be6c9504637eb29e97237d9344",
+  "reconstructed": true
 }

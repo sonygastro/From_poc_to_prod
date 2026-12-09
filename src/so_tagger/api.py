@@ -19,7 +19,6 @@ without torch, as in the Docker image) is skipped. The first one loaded is the d
 from __future__ import annotations
 
 import io
-import json
 import logging
 import os
 from collections.abc import Sequence
@@ -35,7 +34,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from so_tagger.config import MODELS_DIR, model_dir_name
 from so_tagger.metrics import binarize
 from so_tagger.models import TagModel, load_model
-from so_tagger.models.base import METADATA_FILE
+from so_tagger.models.base import load_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -141,8 +140,7 @@ def load_available_models(directories: Sequence[Path]) -> dict[str, tuple[TagMod
         except (FileNotFoundError, ImportError) as exc:
             logger.warning("Model in %s not loaded: %s", directory, exc)
             continue
-        metadata = json.loads((Path(directory) / METADATA_FILE).read_text())
-        loaded[model.model_type] = (model, metadata.get("test_metrics"))
+        loaded[model.model_type] = (model, load_metadata(directory).get("test_metrics"))
     if not loaded:
         raise RuntimeError(f"No model could be loaded from {[str(d) for d in directories]}")
     return loaded
