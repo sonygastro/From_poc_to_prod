@@ -8,7 +8,8 @@ Steps (identical for every model, so results are comparable):
   2. choose the top-K tags on train only, drop posts with none of them
   3. fit on train, tune the decision threshold on val
   4. evaluate once on test, next to a naive baseline
-  5. save the model to models/franklin_kalfadang_<type>/ and metrics to reports/
+  5. save a new model version to models/franklin_kalfadang_<type>/<AAAAMMJJ-HHMMSS>/ and its
+     metrics to reports/; the production version is never changed by a training
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ from so_tagger.config import DATA_PATH, MODELS_DIR, REPORTS_DIR, DataConfig, mod
 from so_tagger.data import DatasetSplit, load_posts, split_posts
 from so_tagger.labels import LabelSpace
 from so_tagger.metrics import evaluate, tune_threshold
+from so_tagger.models.base import load_metadata
+from so_tagger.registry import POINTER_FILE, create_version, data_fingerprint, production_version
 
 DEFAULT_BACKBONE = "google/bert_uncased_L-4_H-512_A-8"  # see models/bert.py
 
@@ -97,11 +100,23 @@ def train(args: argparse.Namespace) -> dict:
         }
     train_seconds = round(time.perf_counter() - start, 1)
 
-    model.threshold = tune_threshold(y_val, model.predict_proba(titles["val"]))
+    val_proba = model.predict_proba(titles["val"])
+    model.threshold = tune_threshold(y_val, val_proba)
+    val_metrics = evaluate(y_val, val_proba, model.threshold)
     test_metrics = evaluate(y_test, model.predict_proba(titles["test"]), model.threshold)
+
+    type_dir = args.output_dir / model_dir_name(model.model_type)
+    training_info = {
+        "hyperparams": hyperparams,
+        "val_metrics": val_metrics,
+        "test_metrics": test_metrics,
+        "data_fingerprint": data_fingerprint(args.data, config),
+    }
+    version_dir = create_version(type_dir, model, **training_info)
 
     report = {
         "model": model_dir_name(model.model_type),
+        "version": version_dir.name,
         "data": {**asdict(config), **stats},
         "hyperparams": hyperparams,
         "train_seconds": train_seconds,
@@ -110,15 +125,36 @@ def train(args: argparse.Namespace) -> dict:
         "history": history,
     }
 
-    out_dir = args.output_dir / model_dir_name(model.model_type)
-    model.save(out_dir, extra_metadata={"test_metrics": test_metrics, "hyperparams": hyperparams})
     args.reports_dir.mkdir(parents=True, exist_ok=True)
-    report_path = args.reports_dir / f"{model_dir_name(model.model_type)}_metrics.json"
+    report_path = (
+        args.reports_dir / f"{model_dir_name(model.model_type)}_{version_dir.name}_metrics.json"
+    )
     report_path.write_text(json.dumps(report, indent=2))
 
+    print("test metrics, for the report only (never used to choose a version):")
     print(json.dumps({"test": test_metrics, "baseline": report["baseline_test_metrics"]}, indent=2))
-    print(f"model saved to {out_dir}\nreport saved to {report_path}")
+    print(f"\nversion {version_dir.name} saved to {version_dir}\nreport saved to {report_path}\n")
+    print(validation_comparison(type_dir, training_info))
     return report
+
+
+def validation_comparison(type_dir: Path, candidate: dict) -> str:
+    """The new version's validation metrics next to the production version's, if comparable."""
+    if not (type_dir / POINTER_FILE).exists():
+        return "no production version for this model type yet"
+    production_id = production_version(type_dir)
+    production = load_metadata(type_dir)
+    if production.get("data_fingerprint") != candidate["data_fingerprint"]:
+        return (
+            f"production version {production_id} has another data fingerprint: "
+            "its validation metrics are not comparable"
+        )
+    header = f"{'validation':<16}{'new version':>14}{f'production ({production_id})':>30}"
+    rows = [
+        f"{metric:<16}{value:>14.4f}{production['val_metrics'].get(metric, float('nan')):>30.4f}"
+        for metric, value in candidate["val_metrics"].items()
+    ]
+    return "\n".join([header, *rows])
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

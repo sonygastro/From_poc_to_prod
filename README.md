@@ -102,7 +102,7 @@ Métriques complètes et historique d'entraînement : [`reports/`](reports/).
 │   ├── PRODUCTION                       pointeur : identifiant de la version de production
 │   └── <AAAAMMJJ-HHMMSS>/               une version : poids + metadata.json (classes, seuil, scores,
 │                                        empreinte des données, commit)
-├── reports/                             métriques de chaque entraînement (JSON)
+├── reports/                             métriques de chaque version de modèle (JSON)
 ├── tests/                               tests unitaires et d'API (pytest)
 ├── Dockerfile · Makefile · .github/workflows/ci.yml
 ├── pyproject.toml · uv.lock             dépendances (source de vérité) et versions figées
@@ -159,12 +159,14 @@ python -m so_tagger.predict --model models/franklin_kalfadang_bert "Center a div
 # Vérifier que les modèles livrés reproduisent les scores du README
 python -m so_tagger.evaluate models/franklin_kalfadang_tfidf_logreg models/franklin_kalfadang_bert
 
-# Ré-entraîner (écrase les modèles dans models/ et les rapports dans reports/)
+# Ré-entraîner : crée une nouvelle version candidate (models/<type>/<AAAAMMJJ-HHMMSS>/ et son
+# rapport dans reports/) et affiche ses métriques de validation à côté de celles de la version
+# de production. La version de production ne change pas.
 python -m so_tagger.train ml
 python -m so_tagger.train bert     # GPU NVIDIA ou Apple MPS utilisé si disponible
 
 # Tests
-pytest                             # 46 tests rapides
+pytest                             # 54 tests rapides
 pytest -m slow                     # + test BERT (télécharge un mini-modèle)
 ```
 
