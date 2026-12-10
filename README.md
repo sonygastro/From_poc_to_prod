@@ -12,7 +12,7 @@ Deux modèles sont livrés, entraînés et évalués selon le même protocole :
 
 ### Application en ligne
 
-**URL publique : *URL à venir* (mise en place de Render en cours, voir [#12](https://github.com/sonygastro/From_poc_to_prod/issues/12))**
+**URL publique : <https://from-poc-to-prod.onrender.com>**
 — page de test à la racine, documentation de l'API sur `/docs`, sans compte ni installation.
 
 > ⏳ Le service gratuit se met en veille après 15 minutes sans visite : **le premier chargement peut
