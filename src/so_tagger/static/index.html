@@ -171,6 +171,21 @@
   .results-wrap .score { color: var(--text-2); }
   .results-wrap .agree { width: 4em; color: var(--text-2); }
   .file-note { font-size: 12px; color: var(--text-2); margin: 8px 0 0; }
+
+  .versions { margin-top: 16px; }
+  .versions[hidden] { display: none; }
+  .versions-wrap { overflow-x: auto; }
+  .versions table { margin: 0; font-size: 13px; }
+  .versions td.num, .versions th.num { text-align: right; }
+  .versions tbody tr { cursor: pointer; }
+  .versions tbody tr:hover { background: var(--page); }
+  .versions tbody tr.chosen { font-weight: 600; box-shadow: inset 3px 0 0 var(--text); }
+  .versions .badge {
+    display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid var(--text); margin-left: 6px;
+  }
+  .versions .warn { color: var(--error); font-weight: 400; }
+  .versions a { color: inherit; }
 </style>
 </head>
 <body>
@@ -217,6 +232,14 @@
       <div id="why"></div>
     </section>
   </div>
+
+  <section class="card versions" id="versions-card" aria-labelledby="versions-title" hidden>
+    <h2 id="versions-title">Versions du modèle</h2>
+    <p class="sub">Chaque entraînement crée une version ; la version de production répond par défaut.
+      Cliquez une ligne pour prédire avec cette version. Les F1 de validation ne se comparent qu'entre
+      versions entraînées sur les mêmes données (même empreinte).</p>
+    <div class="versions-wrap" id="versions"></div>
+  </section>
 
   <section class="card upload" aria-labelledby="file-title">
     <h2 id="file-title">Prédire tout un fichier</h2>
@@ -297,6 +320,7 @@ function renderVersion() {
   const select = $("version");
   const show = info.versions.length > 0;
   select.hidden = $("version-label").hidden = !show;
+  renderVersionsTable();
   if (!show) return;
   select.replaceChildren(...info.versions.map((v) => {
     const parts = [v.id];
@@ -305,6 +329,78 @@ function renderVersion() {
     return el("option", { value: v.id }, parts.join(" · "));
   }));
   select.value = chosenVersion(info);
+}
+
+function chooseVersion(id) {
+  state.versions[state.current] = id;
+  renderVersion();
+  predict();
+}
+
+/* ---------- table of the displayed model's versions ---------- */
+const REPO_URL = "https://github.com/sonygastro/From_poc_to_prod";
+const trainedAt = (iso) => (iso ? new Date(iso).toLocaleString("fr-FR",
+  { timeZone: "UTC", dateStyle: "short", timeStyle: "short" }) + " UTC" : "—");
+const f1 = (metrics) => (metrics ? fmt(metrics.f1_micro) : "—");
+
+function renderVersionsTable() {
+  const info = state.models.find((m) => m.name === state.current);
+  const card = $("versions-card");
+  card.hidden = info.versions.length === 0;
+  if (card.hidden) return;
+  $("versions-title").textContent = `Versions du modèle — ${label(info.name)}`;
+  const chosen = chosenVersion(info);
+  const production = info.versions.find((v) => v.production);
+
+  const head = el("tr");
+  for (const [text, cls] of [["Version"], ["Entraînée le"], ["F1 validation", "num"],
+                             ["F1 test", "num"], ["Code"], ["Données"]]) {
+    head.append(el("th", cls ? { class: cls } : {}, text));
+  }
+  const rows = info.versions.map((v) => {
+    const isChosen = v.id === chosen;
+    const tr = el("tr", { class: isChosen ? "chosen" : "", tabindex: "0", "aria-selected": String(isChosen),
+                          title: isChosen ? "Version utilisée pour les prédictions" : "Prédire avec cette version" });
+    const id = el("td", {}, v.id);
+    if (v.production) id.append(el("span", { class: "badge" }, "production"));
+
+    const code = el("td");
+    if (v.git_commit) {
+      code.append(el("a", { href: `${REPO_URL}/commit/${v.git_commit}`, target: "_blank", rel: "noopener",
+                            title: v.git_commit }, v.git_commit.slice(0, 7)));
+      if (v.git_dirty) {
+        code.append(el("span", { class: "warn", title: "Le code avait des modifications non committées" },
+                       " + modifications"));
+      }
+    } else {
+      code.append("—");
+    }
+
+    const data = el("td", { title: v.data_fingerprint || "" },
+                    v.data_fingerprint ? v.data_fingerprint.slice(0, 8) : "—");
+    if (production?.data_fingerprint && v.data_fingerprint
+        && v.data_fingerprint !== production.data_fingerprint) {
+      data.append(el("span", { class: "warn",
+        title: "Pas les mêmes données que la version de production : scores non comparables" }, " ≠ production"));
+    }
+
+    tr.append(id, el("td", {}, trainedAt(v.trained_at)), el("td", { class: "num" }, f1(v.val_metrics)),
+              el("td", { class: "num" }, f1(v.test_metrics)), code, data);
+    tr.addEventListener("click", (e) => {
+      if (!e.target.closest("a") && !isChosen) chooseVersion(v.id);
+    });
+    tr.addEventListener("keydown", (e) => {
+      if ((e.key === "Enter" || e.key === " ") && !isChosen) { e.preventDefault(); chooseVersion(v.id); }
+    });
+    return tr;
+  });
+  const thead = el("thead");
+  thead.append(head);
+  const tbody = el("tbody");
+  tbody.append(...rows);
+  const table = el("table");
+  table.append(thead, tbody);
+  $("versions").replaceChildren(table);
 }
 
 /* ---------- left panel: tags of the selected model ---------- */
@@ -633,10 +729,7 @@ async function init() {
     return;
   }
   state.current = state.models[0].name;
-  $("version").addEventListener("change", (e) => {
-    state.versions[state.current] = e.target.value;
-    predict();
-  });
+  $("version").addEventListener("change", (e) => chooseVersion(e.target.value));
   renderToggle();
   renderVersion();
   predict();

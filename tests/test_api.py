@@ -36,6 +36,8 @@ def model_type_dir(toy_model, tmp_path):
                 "test_metrics": {"f1_micro": threshold},
                 "val_metrics": {"f1_micro": threshold + 0.1},
                 "trained_at": f"{version[:4]}-{version[4:6]}-01T00:00:00Z",
+                "git_commit": f"commit-{version}",
+                "git_dirty": False,
             },
         )
     toy_model.threshold = 0.3
@@ -74,6 +76,9 @@ def test_health_and_models_show_the_production_version(model_type_dir, monkeypat
                     "trained_at": "2026-02-01T00:00:00Z",
                     "val_metrics": {"f1_micro": 0.5},
                     "test_metrics": {"f1_micro": 0.4},
+                    "git_commit": "commit-20260201-000000",
+                    "git_dirty": False,
+                    "data_fingerprint": "data-20260201-000000",
                 },
                 {
                     "id": "20260101-000000",
@@ -81,6 +86,9 @@ def test_health_and_models_show_the_production_version(model_type_dir, monkeypat
                     "trained_at": "2026-01-01T00:00:00Z",
                     "val_metrics": {"f1_micro": 0.4},
                     "test_metrics": {"f1_micro": 0.3},
+                    "git_commit": "commit-20260101-000000",
+                    "git_dirty": False,
+                    "data_fingerprint": "data-20260101-000000",
                 },
             ],
         }
