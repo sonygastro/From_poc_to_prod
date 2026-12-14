@@ -108,7 +108,7 @@ Métriques complètes et historique d'entraînement : [`reports/`](reports/).
 │   ├── promote.py                       CLI : promouvoir une version candidate
 │   ├── predict.py                       CLI : prédire des tags
 │   ├── api.py                           micro-service FastAPI
-│   └── static/index.html                page de test (tags, bascule de modèle, graphe de parité)
+│   └── static/index.html                page de test (tags, bascule de modèle, explication des tags)
 ├── models/franklin_kalfadang_<type>/    un dossier par type de modèle (voir GLOSSARY.md)
 │   ├── PRODUCTION                       pointeur : identifiant de la version de production
 │   └── <AAAAMMJJ-HHMMSS>/               une version : poids + metadata.json (classes, seuil, scores,
@@ -182,7 +182,7 @@ python -m so_tagger.train bert     # GPU NVIDIA ou Apple MPS utilisé si disponi
 python -m so_tagger.promote tfidf_logreg 20261209-121940
 
 # Tests
-pytest                             # 76 tests rapides
+pytest                             # 86 tests rapides
 pytest -m slow                     # + test BERT (télécharge un mini-modèle)
 ```
 
@@ -225,8 +225,16 @@ curl -X POST localhost:8000/predict -H 'Content-Type: application/json' \
 ```
 
 **Page de test** (`http://localhost:8000/`) : on tape un titre, on voit les tags suggérés et leurs scores,
-on bascule d'un modèle à l'autre, et un **graphe de parité** compare les scores des deux modèles tag par tag
-(un point par tag : sur la diagonale, les deux modèles sont d'accord ; les pointillés marquent leurs seuils).
+on bascule d'un modèle à l'autre, et le panneau **« Pourquoi ces tags ? »** surligne, pour le tag choisi, les mots
+du titre qui font monter ou baisser son score.
+
+**Explication des tags** (`POST /explain`, modèle TF-IDF seulement) : le modèle est linéaire, donc le log-odds
+d'un tag vaut exactement son intercept plus, pour chaque n-gramme du titre, poids × valeur TF-IDF. Chaque
+n-gramme est rattaché aux mots dont il vient (un bigramme est partagé entre ses deux mots, un n-gramme de
+caractères revient à son mot), et la somme des contributions des mots plus l'intercept redonne le log-odds, sans
+approximation. `curl -X POST localhost:8000/explain -H 'Content-Type: application/json' -d '{"title": "How to
+merge two dictionaries in Python"}'` : `Python` +6,8 et `dictionaries` +1,1 pour `python`. BERT ne s'explique
+pas ainsi (erreur 422).
 
 L'API charge les deux modèles s'ils sont disponibles ; le premier (TF-IDF) est celui par défaut.
 `/predict` accepte un champ `"model"` (`"tfidf_logreg"` ou `"bert"`), `/models` liste les modèles chargés
