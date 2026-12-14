@@ -6,14 +6,16 @@
 Endpoints:
   GET  /          test page: suggested tags per model + parity plot of the two models
   GET  /health    liveness, default model, its version and data fingerprint
-  GET  /models    loaded models, their version, threshold and test metrics
-  POST /predict   suggested tags for a batch of titles (optional "model")
+  GET  /models    loaded models, their version, threshold, test metrics and selectable versions
+  POST /predict   suggested tags for a batch of titles (optional "model" and "version")
   POST /scores    every tag's score for one title, from every loaded model
   POST /predict-file  suggested tags for every title of an uploaded .csv or .txt file
 Interactive API documentation at /docs.
 
 Both saved models are loaded when available; one that cannot be loaded (e.g. BERT
 without torch, as in the Docker image) is skipped. The first one loaded is the default.
+Each model answers with its production version unless a request names another version
+whose weights are present; that version is loaded on its first use, then kept in memory.
 """
 
 from __future__ import annotations
@@ -21,11 +23,12 @@ from __future__ import annotations
 import io
 import logging
 import os
+import threading
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import pandas as pd
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
@@ -36,7 +39,7 @@ from so_tagger.config import MODELS_DIR, model_dir_name
 from so_tagger.metrics import binarize
 from so_tagger.models import TagModel, load_model
 from so_tagger.models.base import load_metadata
-from so_tagger.registry import resolve_version_dir
+from so_tagger.registry import available_versions, resolve_version_dir
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +56,9 @@ class PredictRequest(BaseModel):
         min_length=1, max_length=100, examples=[["How to parse JSON in Python?"]]
     )
     model: str | None = Field(default=None, description="Model name; the default model if omitted")
+    version: str | None = Field(
+        default=None, description="Version id of the model; its production version if omitted"
+    )
 
 
 class TagScoreOut(BaseModel):
@@ -62,22 +68,38 @@ class TagScoreOut(BaseModel):
 
 class PredictResponse(BaseModel):
     model: str
+    version: str | None  # the version that answered
     predictions: list[list[TagScoreOut]]
+
+
+class VersionInfo(BaseModel):
+    id: str
+    production: bool
+    trained_at: str | None
+    val_metrics: dict[str, float] | None
+    test_metrics: dict[str, float] | None
 
 
 class ModelInfo(BaseModel):
     name: str
     threshold: float
     test_metrics: dict[str, float] | None
-    version: str | None  # model version id; None for a model not loaded from disk
+    version: str | None  # version served by default; None for a model not loaded from disk
+    versions: list[VersionInfo]  # selectable versions, the most recent first
 
 
 class ScoresRequest(BaseModel):
     title: Title = Field(examples=["How to parse JSON in Python?"])
+    versions: dict[str, str] = Field(
+        default_factory=dict,
+        description="Model name -> version id; the others answer with their production version",
+        examples=[{}],
+    )
 
 
 class ModelScores(BaseModel):
     model: str
+    version: str | None
     threshold: float
     predicted: list[TagScoreOut]  # tags kept by the decision rule, most likely first
     scores: list[TagScoreOut]  # every tag of the model, most likely first
@@ -96,6 +118,7 @@ class FileRow(BaseModel):
 class FilePredictResponse(BaseModel):
     filename: str
     models: list[str]
+    versions: dict[str, str | None]  # model name -> the version that answered
     n_titles: int
     n_duplicates: int  # repeated titles, predicted once
     rows: list[FileRow]
@@ -137,31 +160,85 @@ def model_dirs_from_env() -> list[Path]:
 @dataclass(frozen=True)
 class ServedModel:
     model: TagModel
-    test_metrics: dict[str, float] | None = None
-    version: str | None = None
-    data_fingerprint: str | None = None
+    version: str | None = None  # None for a model not loaded from disk
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def test_metrics(self) -> dict[str, float] | None:
+        return self.metadata.get("test_metrics")
+
+    @property
+    def data_fingerprint(self) -> str | None:
+        return self.metadata.get("data_fingerprint")
 
 
-def load_available_models(directories: Sequence[Path]) -> dict[str, ServedModel]:
+def load_served(version_dir: Path) -> ServedModel:
+    model = load_model(version_dir)
+    return ServedModel(model, version=version_dir.name, metadata=load_metadata(version_dir))
+
+
+@dataclass
+class ServedType:
+    """A model type: the version loaded at startup, and the others loaded on their first use."""
+
+    default: ServedModel  # the production version, unless a version directory was configured
+    type_dir: Path | None = None  # None: only the default version can be served
+    _loaded: dict[str, ServedModel] = field(default_factory=dict, repr=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def versions(self) -> list[str]:
+        """Selectable versions, the most recent first."""
+        if self.type_dir is None:
+            return [self.default.version] if self.default.version else []
+        return available_versions(self.type_dir)
+
+    def get(self, version: str | None) -> ServedModel:
+        """The given version, or the default one; LookupError if its weights are not here."""
+        if version is None or version == self.default.version:
+            return self.default
+        if version not in self.versions():
+            raise LookupError(version)
+        with self._lock:
+            if version not in self._loaded:
+                self._loaded[version] = load_served(self.type_dir / version)
+            return self._loaded[version]
+
+    def describe(self) -> list[VersionInfo]:
+        infos = []
+        for version in self.versions():
+            if version == self.default.version:
+                metadata = self.default.metadata
+            else:
+                metadata = load_metadata(self.type_dir / version)
+            infos.append(
+                VersionInfo(
+                    id=version,
+                    production=self.type_dir is not None and version == self.default.version,
+                    trained_at=metadata.get("trained_at"),
+                    val_metrics=metadata.get("val_metrics"),
+                    test_metrics=metadata.get("test_metrics"),
+                )
+            )
+        return infos
+
+
+def load_available_models(directories: Sequence[Path]) -> dict[str, ServedType]:
     """Load every model that can be loaded, with its version and test metrics; skip the others.
 
-    A model type directory serves its production version; a version directory serves itself.
+    A model type directory serves its production version by default, and its other versions
+    on request; a version directory serves only itself.
     """
     loaded = {}
     for directory in directories:
+        directory = Path(directory)
         try:
             version_dir = resolve_version_dir(directory)
-            model = load_model(version_dir)
+            served = load_served(version_dir)
         except (FileNotFoundError, ImportError) as exc:
             logger.warning("Model in %s not loaded: %s", directory, exc)
             continue
-        metadata = load_metadata(version_dir)
-        loaded[model.model_type] = ServedModel(
-            model,
-            test_metrics=metadata.get("test_metrics"),
-            version=version_dir.name,
-            data_fingerprint=metadata.get("data_fingerprint"),
-        )
+        type_dir = directory if version_dir != directory else None
+        loaded[served.model.model_type] = ServedType(served, type_dir=type_dir)
     if not loaded:
         raise RuntimeError(f"No model could be loaded from {[str(d) for d in directories]}")
     return loaded
@@ -176,18 +253,29 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
             app.state.models = load_available_models(model_dirs_from_env())
         else:
             injected = [models] if isinstance(models, TagModel) else list(models)
-            app.state.models = {m.model_type: ServedModel(m) for m in injected}
+            app.state.models = {m.model_type: ServedType(ServedModel(m)) for m in injected}
         yield
 
     app = FastAPI(title="StackOverflow Tag Predictor", version="0.2.0", lifespan=lifespan)
 
-    def get_model(name: str | None) -> TagModel:
-        served = app.state.models
+    def get_type(name: str | None) -> ServedType:
+        types = app.state.models
         if name is None:
-            return next(iter(served.values())).model
-        if name not in served:
-            raise HTTPException(404, f"Unknown model {name!r}; available: {list(served)}")
-        return served[name].model
+            return next(iter(types.values()))
+        if name not in types:
+            raise HTTPException(404, f"Unknown model {name!r}; available: {list(types)}")
+        return types[name]
+
+    def get_served(name: str | None, version: str | None = None) -> ServedModel:
+        served_type = get_type(name)
+        try:
+            return served_type.get(version)
+        except LookupError:
+            raise HTTPException(
+                404,
+                f"Version {version!r} of {served_type.default.model.model_type!r} is not "
+                f"available here; available: {served_type.versions()}",
+            ) from None
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def home() -> str:
@@ -195,7 +283,7 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
 
     @app.get("/health")
     def health() -> dict[str, str | None]:
-        default = next(iter(app.state.models.values()))
+        default = get_served(None)
         return {
             "status": "ok",
             "model": default.model.model_type,
@@ -208,26 +296,32 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
         return [
             ModelInfo(
                 name=name,
-                threshold=served.model.threshold,
-                test_metrics=served.test_metrics,
-                version=served.version,
+                threshold=served_type.default.model.threshold,
+                test_metrics=served_type.default.test_metrics,
+                version=served_type.default.version,
+                versions=served_type.describe(),
             )
-            for name, served in app.state.models.items()
+            for name, served_type in app.state.models.items()
         ]
 
     @app.post("/predict", response_model=PredictResponse)
     def predict(request: PredictRequest) -> PredictResponse:
-        model = get_model(request.model)
+        served = get_served(request.model, request.version)
         predictions = [
             [TagScoreOut(tag=t.tag, score=t.score) for t in tags]
-            for tags in model.predict(request.titles)
+            for tags in served.model.predict(request.titles)
         ]
-        return PredictResponse(model=model.model_type, predictions=predictions)
+        return PredictResponse(
+            model=served.model.model_type, version=served.version, predictions=predictions
+        )
 
     @app.post("/scores", response_model=ScoresResponse)
     def scores(request: ScoresRequest) -> ScoresResponse:
+        for name in request.versions:
+            get_type(name)  # 404 for an unknown model
         results = []
-        for name, served in app.state.models.items():
+        for name in app.state.models:
+            served = get_served(name, request.versions.get(name))
             model = served.model
             proba = model.predict_proba([request.title])
             selected = binarize(proba, model.threshold)[0]  # same rule as /predict
@@ -239,6 +333,7 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
             results.append(
                 ModelScores(
                     model=name,
+                    version=served.version,
                     threshold=model.threshold,
                     predicted=[score for score, kept in ranked if kept],
                     scores=[score for score, _ in ranked],
@@ -250,7 +345,21 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
     def predict_file(
         file: Annotated[UploadFile, File(description=".csv (column 'title') or .txt")],
         model: Annotated[str | None, Query(description="One model; all if omitted")] = None,
+        version: Annotated[
+            list[str] | None,
+            Query(
+                description="'<model>:<version id>', repeatable; "
+                "the models not named answer with their production version"
+            ),
+        ] = None,
     ) -> FilePredictResponse:
+        chosen = {}
+        for item in version or []:
+            name, sep, version_id = item.partition(":")
+            if not sep or not version_id:
+                raise HTTPException(422, f"version {item!r} is not '<model>:<version id>'")
+            get_type(name)  # 404 for an unknown model
+            chosen[name] = version_id
         content = file.file.read(MAX_FILE_BYTES + 1)
         if len(content) > MAX_FILE_BYTES:
             raise HTTPException(413, f"File larger than {MAX_FILE_BYTES // 1_000_000} MB")
@@ -263,8 +372,11 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
                 422, f"{len(titles)} titles in the file, at most {MAX_FILE_TITLES} accepted"
             )
 
-        names = list(app.state.models) if model is None else [get_model(model).model_type]
-        predictions = {name: get_model(name).predict(titles) for name in names}
+        if model is not None:
+            get_type(model)  # 404 for an unknown model
+        names = list(app.state.models) if model is None else [model]
+        served = {name: get_served(name, chosen.get(name)) for name in names}
+        predictions = {name: served[name].model.predict(titles) for name in names}
         rows = [
             FileRow(
                 title=title,
@@ -278,6 +390,7 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
         return FilePredictResponse(
             filename=file.filename or "",
             models=names,
+            versions={name: served[name].version for name in names},
             n_titles=len(titles),
             n_duplicates=len(all_titles) - len(titles),
             rows=rows,

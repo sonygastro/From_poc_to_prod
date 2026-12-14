@@ -182,7 +182,7 @@ python -m so_tagger.train bert     # GPU NVIDIA ou Apple MPS utilisé si disponi
 python -m so_tagger.promote tfidf_logreg 20261209-121940
 
 # Tests
-pytest                             # 69 tests rapides
+pytest                             # 76 tests rapides
 pytest -m slow                     # + test BERT (télécharge un mini-modèle)
 ```
 
@@ -193,7 +193,7 @@ Avec uv, les mêmes commandes existent en raccourcis dans le `Makefile` :
 ### Versions de modèle, promotion et retour arrière
 
 Vocabulaire : [`GLOSSARY.md`](GLOSSARY.md). Pour chaque type de modèle, le fichier
-`models/franklin_kalfadang_<type>/PRODUCTION` désigne la version de production, celle que l'API sert.
+`models/franklin_kalfadang_<type>/PRODUCTION` désigne la version de production, celle que l'API sert par défaut (une autre version peut être choisie, voir [API](#api)).
 
 1. **Entraîner** : `python -m so_tagger.train ml` crée une version candidate et affiche ses métriques
    de validation à côté de celles de la version de production.
@@ -232,6 +232,17 @@ L'API charge les deux modèles s'ils sont disponibles ; le premier (TF-IDF) est 
 `/predict` accepte un champ `"model"` (`"tfidf_logreg"` ou `"bert"`), `/models` liste les modèles chargés
 avec leur version et leurs scores de test, `/scores` renvoie le score de chaque tag pour chaque modèle.
 `/health` indique la version servie par défaut et son empreinte des données, que la page de test affiche aussi.
+
+**Choisir une version de modèle.** Par défaut, chaque modèle répond avec sa version de production, mais
+toute version dont les poids sont présents peut être choisie : une ancienne version de production (ses
+poids sont dans git), ou en local une version candidate qu'on vient d'entraîner. `/models` liste ces
+versions pour chaque modèle (la plus récente d'abord, avec ses scores de validation et de test, et
+laquelle est en production). `/predict` accepte un champ `"version"`, `/scores` un champ
+`"versions": {"tfidf_logreg": "<identifiant>"}`, `/predict-file` un paramètre répétable
+`version=tfidf_logreg:<identifiant>` ; chaque réponse indique la version qui a répondu. Une version
+absente donne une erreur 404 qui liste les versions disponibles. Sur la page de test, la liste déroulante
+**Version** s'applique au modèle affiché, pour un titre comme pour un fichier. Choisir une version ne change
+pas la version de production : seule une promotion le fait.
 `/predict-file` prédit tout un fichier envoyé (CSV avec une colonne `title`, ou TXT avec un titre par
 ligne ; 5 000 titres au maximum) : `curl -F file=@questions.csv localhost:8000/predict-file`.
 La page de test propose le même envoi de fichier, avec un tableau filtrable et un export CSV des résultats.
@@ -240,8 +251,10 @@ un dossier de type de modèle sert sa version de production, un dossier de versi
 (pour essayer une candidate : `SO_TAGGER_MODEL_DIRS=models/franklin_kalfadang_tfidf_logreg/<identifiant>`).
 Un modèle qui ne peut pas être chargé (BERT sans torch) est ignoré.
 
-**Docker** (image légère, sans torch) : l'image ne contient que la version de production du modèle
-TF-IDF, lue dans son pointeur pendant le build. Le conteneur écoute sur `$PORT` s'il est défini, sinon sur 8000.
+**Docker** (image légère, sans torch) : l'image contient les versions du modèle TF-IDF dont les poids
+sont présents, soit, depuis un clone git, toutes les versions qui ont été en production (environ 14 Mo
+chacune). Elle sert par défaut la version de production lue dans le pointeur ; le build échoue si le
+pointeur désigne une version sans poids. Le conteneur écoute sur `$PORT` s'il est défini, sinon sur 8000.
 `docker build -t so-tagger . && docker run -p 8000:8000 so-tagger`
 
 ### Mettre à jour les dépendances

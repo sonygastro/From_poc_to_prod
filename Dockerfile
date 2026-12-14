@@ -1,17 +1,16 @@
-# Micro-service image serving the production version of the TF-IDF model (light: no torch).
+# Micro-service image serving the TF-IDF model (light: no torch): its production version by
+# default, and any other version whose weights are in the build context on request.
 # Build:  docker build -t so-tagger .
 # Run:    docker run -p 8000:8000 so-tagger   ->  http://localhost:8000/
 #         listens on $PORT when the hosting platform sets it, 8000 otherwise.
 
-# The production version is read from the pointer, so CI and the host build the same image
-# without any build argument; only that version reaches the final image.
-FROM python:3.12-slim AS production-model
-COPY models/franklin_kalfadang_tfidf_logreg /models/tfidf_logreg
-RUN version="$(tr -d '[:space:]' < /models/tfidf_logreg/PRODUCTION)" \
- && test -n "$version" && test -d "/models/tfidf_logreg/$version" \
- && mkdir -p /out \
- && cp /models/tfidf_logreg/PRODUCTION /out/ \
- && cp -r "/models/tfidf_logreg/$version" /out/
+# Every version with its weights reaches the image: from a git checkout (CI, Render), the former
+# production versions (ADR-0001). The build fails if the pointer names a version without weights.
+FROM python:3.12-slim AS model-versions
+COPY models/franklin_kalfadang_tfidf_logreg /out
+RUN version="$(tr -d '[:space:]' < /out/PRODUCTION)" \
+ && test -n "$version" && test -f "/out/$version/metadata.json" \
+ && test -n "$(find "/out/$version" -type f ! -name metadata.json)"
 
 FROM python:3.12-slim
 
@@ -27,7 +26,7 @@ COPY src ./src
 RUN uv sync --frozen --no-dev
 ENV PATH="/app/.venv/bin:$PATH"
 
-COPY --from=production-model /out ./models/franklin_kalfadang_tfidf_logreg
+COPY --from=model-versions /out ./models/franklin_kalfadang_tfidf_logreg
 ENV SO_TAGGER_MODEL_DIR=/app/models/franklin_kalfadang_tfidf_logreg
 
 RUN useradd --create-home appuser
