@@ -17,7 +17,6 @@
     --none: #c9c9c9;
     --m1: #257de0;   /* TF-IDF  : categorical slot 1 */
     --m2: #f47230;   /* BERT    : categorical slot 2 */
-    --both: #00b894; /* the two : categorical slot 3 */
     --error: #dc3c3d;
   }
   @media (prefers-color-scheme: dark) {
@@ -33,7 +32,6 @@
       --none: #4a4a4a;
       --m1: #338ced;
       --m2: #e76624;
-      --both: #00a888;
     }
   }
   * { box-sizing: border-box; }
@@ -118,29 +116,25 @@
   .metric .other { color: var(--text-2); font-size: 12px; }
   .metrics-title { margin: 24px 0 0; font-size: 13px; color: var(--text-2); }
 
-  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-2); margin-bottom: 8px; }
-  .legend span { display: inline-flex; align-items: center; gap: 6px; }
-  .legend .dot { width: 9px; height: 9px; border-radius: 50%; }
-  .plot { position: relative; }
-  .plot svg { width: 100%; height: auto; display: block; overflow: visible; }
-  .plot text { font-size: 11px; fill: var(--text-2); }
-  .plot text.point-label { fill: var(--text); font-size: 12px; }
-  .tooltip {
-    position: absolute; pointer-events: none; background: var(--surface); color: var(--text);
-    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15); white-space: nowrap; display: none; z-index: 2;
+  .why-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .why-tags button {
+    font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--border); background: transparent; color: var(--text);
   }
-  .tooltip b { display: block; margin-bottom: 2px; }
-  .tooltip .row { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+  .why-tags button[aria-pressed="true"] { border-color: var(--text); font-weight: 600; }
+  .why-tags button small { color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .sentence { font-size: 18px; line-height: 2; margin: 0 0 6px; }
+  .sentence .word { padding: 2px 3px; border-radius: 4px; }
+  .sentence .word.minus { color: var(--text-2); text-decoration: underline dotted; }
+  .why-sum { font-size: 13px; color: var(--text-2); margin: 0 0 18px; font-variant-numeric: tabular-nums; }
+  .bars .track.diverging::before {
+    content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; border-left: 1px solid var(--axis);
+  }
   .empty { color: var(--text-2); font-size: 14px; padding: 40px 0; text-align: center; }
 
-  details { margin-top: 12px; font-size: 13px; }
-  summary { cursor: pointer; color: var(--text-2); }
   table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
   th { color: var(--text-2); font-weight: 500; }
-  td.num, th.num { text-align: right; }
-  .table-wrap { max-height: 280px; overflow: auto; }
 
   .upload { margin-top: 16px; }
   .upload code { font-size: 12px; }
@@ -216,11 +210,11 @@
       <div class="metrics" id="metrics"></div>
     </section>
 
-    <section class="card" aria-labelledby="parity-title">
-      <h2 id="parity-title">Graphe de parité</h2>
-      <p class="sub">Chaque point est un tag. Sur la diagonale, les deux modèles lui donnent le même score ;
-        les pointillés marquent le seuil de décision de chaque modèle.</p>
-      <div id="parity"></div>
+    <section class="card" aria-labelledby="why-title">
+      <h2 id="why-title">Pourquoi ces tags ?</h2>
+      <p class="sub">Choisissez un tag : les mots du titre qui font monter son score sont surlignés, ceux
+        qui le font baisser sont soulignés en pointillés.</p>
+      <div id="why"></div>
     </section>
   </div>
 
@@ -361,143 +355,103 @@ function renderTags() {
   }) : []));
 }
 
-/* ---------- right panel: parity plot ---------- */
-function renderParity() {
-  const box = $("parity");
-  box.replaceChildren();
-  const [mx, my] = state.models;
-  if (!my) {
-    box.append(el("p", { class: "empty" },
-      "Un seul modèle est chargé : le graphe de parité demande les deux (BERT nécessite torch)."));
+/* ---------- right panel: why these tags (word contributions, TF-IDF only) ---------- */
+const whyState = { key: null, data: null, error: null, tag: null };
+
+async function loadExplanation() {
+  const res = state.result.models.find((m) => m.model === state.current);
+  const tags = [...new Set([...res.predicted, ...res.scores.slice(0, 3)].map((t) => t.tag))];
+  const version = state.versions[state.current];
+  const key = JSON.stringify([state.result.title, state.current, version || null]);
+  if (key === whyState.key) { renderWhy(); return; }
+  whyState.key = key;
+  whyState.data = whyState.error = null;
+  whyState.tag = res.predicted[0].tag;
+  try {
+    const response = await fetch("/explain", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: state.result.title, model: state.current, version, tags }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (key !== whyState.key) return; /* a newer request took over */
+    if (!response.ok) {
+      whyState.error = response.status === 422
+        ? `${label(state.current)} ne sait pas expliquer ses prédictions mot par mot : seul le modèle TF-IDF, linéaire, le permet.`
+        : `L'explication a échoué (${typeof payload.detail === "string" ? payload.detail : `erreur ${response.status}`}).`;
+    } else {
+      whyState.data = payload;
+    }
+  } catch (err) {
+    if (key === whyState.key) whyState.error = `L'explication a échoué (${err.message}).`;
+  }
+  renderWhy();
+}
+
+function renderWhy() {
+  const box = $("why");
+  if (whyState.error) {
+    box.replaceChildren(el("p", { class: "empty" }, whyState.error));
     return;
   }
-  const rx = state.result.models.find((m) => m.model === mx.name);
-  const ry = state.result.models.find((m) => m.model === my.name);
-  const scoreY = new Map(ry.scores.map((t) => [t.tag, t.score]));
-  const keptX = new Set(rx.predicted.map((t) => t.tag));
-  const keptY = new Set(ry.predicted.map((t) => t.tag));
+  const d = whyState.data;
+  if (!d) { box.replaceChildren(); return; }
+  const i = state.models.findIndex((m) => m.name === state.current);
+  const c = color(state.current, i);
+  const res = state.result.models.find((m) => m.model === state.current);
+  const kept = new Set(res.predicted.map((t) => t.tag));
+  const tag = d.tags.find((t) => t.tag === whyState.tag) || d.tags[0];
 
-  const groups = {
-    both: { name: "Retenu par les deux", fill: "var(--both)" },
-    x: { name: `Retenu par ${label(mx.name)} seul`, fill: color(mx.name, 0) },
-    y: { name: `Retenu par ${label(my.name)} seul`, fill: color(my.name, 1) },
-    none: { name: "Retenu par aucun", fill: "var(--none)" },
-  };
-  const points = rx.scores.filter((t) => scoreY.has(t.tag)).map((t) => {
-    const inX = keptX.has(t.tag), inY = keptY.has(t.tag);
-    return { tag: t.tag, x: t.score, y: scoreY.get(t.tag),
-             group: inX && inY ? "both" : inX ? "x" : inY ? "y" : "none" };
+  const buttons = el("div", { class: "why-tags", role: "group", "aria-label": "Tag expliqué" });
+  for (const t of d.tags) {
+    const b = el("button", { type: "button", "aria-pressed": String(t.tag === tag.tag),
+                             title: kept.has(t.tag) ? "Tag retenu" : "Tag non retenu (sous le seuil)" });
+    b.append(`${kept.has(t.tag) ? "✓ " : ""}${t.tag} `, el("small", {}, fmt(t.score)));
+    b.addEventListener("click", () => { whyState.tag = t.tag; renderWhy(); });
+    buttons.append(b);
+  }
+
+  /* the title, each word coloured by how much it pushes the tag up */
+  const top = Math.max(...tag.contributions.map(Math.abs), 1e-9);
+  const sentence = el("p", { class: "sentence" });
+  d.words.forEach((word, k) => {
+    const v = tag.contributions[k];
+    const span = el("span", { class: v < 0 ? "word minus" : "word",
+                              title: `${word} : ${v >= 0 ? "+" : ""}${fmt(v)}` }, word);
+    if (v > 0) span.style.background = `color-mix(in srgb, ${c} ${Math.round(10 + 60 * v / top)}%, transparent)`;
+    sentence.append(span, " ");
   });
 
-  const legend = el("div", { class: "legend" });
-  for (const g of Object.values(groups)) {
-    const item = el("span");
-    item.append(el("span", { class: "dot", style: `background:${g.fill}` }), g.name);
-    legend.append(item);
+  const total = tag.contributions.reduce((a, b) => a + b, 0);
+  const sum = el("p", { class: "why-sum" },
+    `Score ${fmt(tag.score)} : départ ${fmt(tag.intercept)} + mots ${total >= 0 ? "+" : ""}${fmt(total)}` +
+    ` = ${fmt(tag.intercept + total)} en log-odds.`);
+
+  /* the words that weigh the most, up (right) or down (left) */
+  const bars = el("div", { class: "bars" });
+  const ranked = d.words.map((word, k) => ({ word, v: tag.contributions[k] }))
+    .filter((w) => w.v !== 0)
+    .sort((a, b) => Math.abs(b.v) - Math.abs(a.v))
+    .slice(0, 6);
+  for (const w of ranked) {
+    const track = el("div", { class: "track diverging", title: `${w.word} : ${fmt(w.v)}` });
+    const width = `${(50 * Math.abs(w.v)) / top}%`;
+    track.append(el("div", { class: "fill", style: w.v > 0
+      ? `left:50%;width:${width};background:${c}`
+      : `left:auto;right:50%;width:${width};border-radius:4px 0 0 4px;background:var(--none)` }));
+    bars.append(el("div", { class: "tag" }, w.word), track,
+                el("div", { class: "val" }, `${w.v >= 0 ? "+" : ""}${fmt(w.v)}`));
   }
+  const legend = el("div", { class: "bars-legend" },
+    "Les mots qui pèsent le plus, en log-odds : à droite ils font monter le score du tag, à gauche ils le font baisser.");
 
-  const W = 440, H = 400, m = { l: 46, r: 18, t: 12, b: 42 };
-  const pw = W - m.l - m.r, ph = H - m.t - m.b;
-  const sx = (v) => m.l + v * pw, sy = (v) => m.t + (1 - v) * ph;
-  const svg = el("svg:svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
-    "aria-label": `Graphe de parité : score ${label(mx.name)} en abscisse, ${label(my.name)} en ordonnée, un point par tag` });
-
-  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
-    const stroke = v === 0 ? "var(--axis)" : "var(--grid)";
-    svg.append(
-      el("svg:line", { x1: sx(0), x2: sx(1), y1: sy(v), y2: sy(v), stroke, "stroke-width": 1 }),
-      el("svg:line", { x1: sx(v), x2: sx(v), y1: sy(0), y2: sy(1), stroke, "stroke-width": 1 }),
-      el("svg:text", { x: sx(v), y: sy(0) + 16, "text-anchor": "middle" }, String(v)),
-      el("svg:text", { x: sx(0) - 8, y: sy(v) + 4, "text-anchor": "end" }, String(v)),
-    );
-  }
-  svg.append(
-    el("svg:text", { x: sx(0.5), y: H - 4, "text-anchor": "middle" }, `Score ${label(mx.name)}`),
-    el("svg:text", { x: 12, y: sy(0.5), "text-anchor": "middle",
-                     transform: `rotate(-90 12 ${sy(0.5)})` }, `Score ${label(my.name)}`),
-    el("svg:line", { x1: sx(0), y1: sy(0), x2: sx(1), y2: sy(1), stroke: "var(--axis)",
-                     "stroke-width": 1.5, "stroke-dasharray": "2 4" }),
-    el("svg:line", { x1: sx(rx.threshold), x2: sx(rx.threshold), y1: sy(0), y2: sy(1),
-                     stroke: color(mx.name, 0), "stroke-width": 1, "stroke-dasharray": "4 3" }),
-    el("svg:line", { x1: sx(0), x2: sx(1), y1: sy(ry.threshold), y2: sy(ry.threshold),
-                     stroke: color(my.name, 1), "stroke-width": 1, "stroke-dasharray": "4 3" }),
-    el("svg:text", { x: sx(rx.threshold) + 4, y: sy(1) + 10 }, `seuil ${fmt(rx.threshold)}`),
-    el("svg:text", { x: sx(1), y: sy(ry.threshold) - 4, "text-anchor": "end" }, `seuil ${fmt(ry.threshold)}`),
-  );
-
-  const tooltip = el("div", { class: "tooltip" });
-  const order = ["none", "y", "x", "both"]; /* grey first, highlighted points on top */
-  const sorted = [...points].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
-  for (const p of sorted) {
-    const g = groups[p.group];
-    const cx = sx(p.x), cy = sy(p.y);
-    const dot = el("svg:circle", { cx, cy, r: p.group === "none" ? 4 : 5.5, fill: g.fill,
-                                   stroke: "var(--surface)", "stroke-width": 2 });
-    const hit = el("svg:circle", { cx, cy, r: 11, fill: "transparent" });
-    hit.addEventListener("mouseenter", () => {
-      tooltip.replaceChildren(el("b", {}, p.tag));
-      for (const [name, v, i] of [[mx.name, p.x, 0], [my.name, p.y, 1]]) {
-        const row = el("div", { class: "row" });
-        row.append(el("span", { class: "swatch", style: `background:${color(name, i)}` }),
-                   `${label(name)} : ${fmt(v)}`);
-        tooltip.append(row);
-      }
-      tooltip.append(el("div", { style: "color:var(--text-2);margin-top:2px" }, g.name));
-      const scale = box.querySelector("svg").getBoundingClientRect().width / W;
-      tooltip.style.left = `${cx * scale + 12}px`;
-      tooltip.style.top = `${cy * scale + 12}px`;
-      tooltip.style.display = "block";
-      dot.setAttribute("r", Number(dot.getAttribute("r")) + 2);
-    });
-    hit.addEventListener("mouseleave", () => {
-      tooltip.style.display = "none";
-      dot.setAttribute("r", p.group === "none" ? 4 : 5.5);
-    });
-    svg.append(dot, hit);
-  }
-
-  /* direct labels for the retained tags, nudged apart vertically */
-  const labelled = points.filter((p) => p.group !== "none").sort((a, b) => sy(a.y) - sy(b.y));
-  const placed = [];
-  for (const p of labelled) {
-    const right = sx(p.x) < sx(1) - 90;
-    let y = sy(p.y) + 4;
-    let x = right ? sx(p.x) + 9 : sx(p.x) - 9;
-    while (placed.some((q) => Math.abs(q.y - y) < 13 && Math.abs(q.x - x) < 90)) y += 13;
-    placed.push({ x, y });
-    svg.append(el("svg:text", { x, y, class: "point-label",
-                                "text-anchor": right ? "start" : "end" }, p.tag));
-  }
-
-  const plot = el("div", { class: "plot" });
-  plot.append(svg, tooltip);
-
-  /* table view: the same numbers, readable without the chart */
-  const details = el("details");
-  details.append(el("summary", {}, `Tableau des scores (${points.length} tags)`));
-  const table = el("table");
-  const head = el("tr");
-  head.append(el("th", {}, "Tag"), el("th", { class: "num" }, label(mx.name)),
-              el("th", { class: "num" }, label(my.name)), el("th", {}, "Retenu par"));
-  table.append(head);
-  for (const p of [...points].sort((a, b) => Math.max(b.x, b.y) - Math.max(a.x, a.y))) {
-    const row = el("tr");
-    const by = { both: "les deux", x: label(mx.name), y: label(my.name), none: "—" }[p.group];
-    row.append(el("td", {}, p.tag), el("td", { class: "num" }, fmt(p.x)),
-               el("td", { class: "num" }, fmt(p.y)), el("td", {}, by));
-    table.append(row);
-  }
-  const wrap = el("div", { class: "table-wrap" });
-  wrap.append(table);
-  details.append(wrap);
-
-  box.append(legend, plot, details);
+  box.replaceChildren(buttons, sentence, sum, ...(ranked.length ? [bars, legend] : []));
 }
 
 function render() {
   if (!state.result) return;
   renderTags();
-  renderParity();
+  loadExplanation();
 }
 
 /* ---------- data ---------- */
@@ -623,7 +577,7 @@ function renderFileResults() {
     note.textContent = (matches.length > MAX_SHOWN_ROWS
       ? `${MAX_SHOWN_ROWS} premières lignes affichées sur ${matches.length.toLocaleString("fr-FR")} ; le CSV téléchargé contient tout. `
       : q ? `${plural(matches.length, "ligne")} sur ${d.rows.length.toLocaleString("fr-FR")}. ` : "")
-      + "Cliquez une ligne pour voir ses scores et le graphe de parité.";
+      + "Cliquez une ligne pour voir ses scores et l'explication de ses tags.";
   };
   filter.addEventListener("input", renderRows);
   renderRows();

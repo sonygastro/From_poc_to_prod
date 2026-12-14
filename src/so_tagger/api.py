@@ -4,12 +4,13 @@
     SO_TAGGER_MODEL_DIRS=models/franklin_kalfadang_bert uvicorn so_tagger.api:app
 
 Endpoints:
-  GET  /          test page: suggested tags per model + parity plot of the two models
+  GET  /          test page: suggested tags per model + the words behind each tag
   GET  /health    liveness, default model, its version and data fingerprint
   GET  /models    loaded models, their version, threshold, test metrics and selectable versions
   POST /predict   suggested tags for a batch of titles (optional "model" and "version")
   POST /scores    every tag's score for one title, from every loaded model
   POST /predict-file  suggested tags for every title of an uploaded .csv or .txt file
+  POST /explain   why a title gets its tags: each word's contribution (TF-IDF model only)
 Interactive API documentation at /docs.
 
 Both saved models are loaded when available; one that cannot be loaded (e.g. BERT
@@ -108,6 +109,31 @@ class ModelScores(BaseModel):
 class ScoresResponse(BaseModel):
     title: str
     models: list[ModelScores]
+
+
+class ExplainRequest(BaseModel):
+    title: Title = Field(examples=["How to parse JSON in Python?"])
+    model: str | None = Field(default=None, description="Model name; the default model if omitted")
+    version: str | None = Field(
+        default=None, description="Version id of the model; its production version if omitted"
+    )
+    tags: list[str] | None = Field(
+        default=None, max_length=50, description="Tags to explain; the predicted tags if omitted"
+    )
+
+
+class TagExplanation(BaseModel):
+    tag: str
+    score: float
+    intercept: float  # log-odds of the tag before any word
+    contributions: list[float]  # log-odds each word adds, one per word of the title
+
+
+class ExplainResponse(BaseModel):
+    model: str
+    version: str | None
+    words: list[str]  # the title split on whitespace
+    tags: list[TagExplanation]
 
 
 class FileRow(BaseModel):
@@ -340,6 +366,36 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
                 )
             )
         return ScoresResponse(title=request.title, models=results)
+
+    @app.post("/explain", response_model=ExplainResponse)
+    def explain(request: ExplainRequest) -> ExplainResponse:
+        served = get_served(request.model, request.version)
+        model = served.model
+        tags = request.tags
+        if tags is None:
+            tags = [t.tag for t in model.predict([request.title])[0]]
+        unknown = [tag for tag in tags if tag not in model.label_space.classes]
+        if unknown:
+            raise HTTPException(404, f"Unknown tags {unknown} for {model.model_type!r}")
+        try:
+            explanation = model.explain(request.title, tags)
+        except NotImplementedError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        proba = model.predict_proba([request.title])[0]
+        return ExplainResponse(
+            model=model.model_type,
+            version=served.version,
+            words=explanation.words,
+            tags=[
+                TagExplanation(
+                    tag=tag,
+                    score=round(float(proba[model.label_space.classes.index(tag)]), 4),
+                    intercept=round(float(explanation.intercepts[i]), 4),
+                    contributions=[round(float(c), 4) for c in explanation.contributions[i]],
+                )
+                for i, tag in enumerate(tags)
+            ],
+        )
 
     @app.post("/predict-file", response_model=FilePredictResponse)
     def predict_file(

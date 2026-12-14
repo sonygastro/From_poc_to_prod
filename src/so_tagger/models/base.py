@@ -24,6 +24,20 @@ class TagScore:
     score: float
 
 
+@dataclass(frozen=True)
+class Explanation:
+    """Why a title gets its score for some tags, word by word, in log-odds.
+
+    For tag i: ``intercepts[i] + contributions[i].sum()`` is its log-odds, whose sigmoid is
+    its score; ``contributions[i, j]`` is what word ``words[j]`` adds (negative: takes away).
+    """
+
+    words: list[str]  # the title split on whitespace
+    tags: list[str]
+    intercepts: np.ndarray  # (len(tags),)
+    contributions: np.ndarray  # (len(tags), len(words))
+
+
 class TagModel(ABC):
     """A model mapping question titles to one probability per tag of its label space."""
 
@@ -43,6 +57,10 @@ class TagModel(ABC):
     @classmethod
     @abstractmethod
     def _load(cls, directory: Path, label_space: LabelSpace, threshold: float) -> TagModel: ...
+
+    def explain(self, title: str, tags: Sequence[str]) -> Explanation:
+        """Contribution of each word of the title to each tag; ValueError for an unknown tag."""
+        raise NotImplementedError(f"the {self.model_type} model cannot explain its predictions")
 
     def predict(self, titles: Sequence[str]) -> list[list[TagScore]]:
         """Predicted tags per title (at least one), most likely first."""
