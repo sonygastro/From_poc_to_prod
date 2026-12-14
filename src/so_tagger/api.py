@@ -78,6 +78,9 @@ class VersionInfo(BaseModel):
     trained_at: str | None
     val_metrics: dict[str, float] | None
     test_metrics: dict[str, float] | None
+    git_commit: str | None  # commit of the code that trained it
+    git_dirty: bool | None  # the code had uncommitted changes
+    data_fingerprint: str | None
 
 
 class ModelInfo(BaseModel):
@@ -217,6 +220,9 @@ class ServedType:
                     trained_at=metadata.get("trained_at"),
                     val_metrics=metadata.get("val_metrics"),
                     test_metrics=metadata.get("test_metrics"),
+                    git_commit=metadata.get("git_commit"),
+                    git_dirty=metadata.get("git_dirty"),
+                    data_fingerprint=metadata.get("data_fingerprint"),
                 )
             )
         return infos
