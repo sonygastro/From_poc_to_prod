@@ -86,6 +86,10 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
   }
   .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+  #version {
+    font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; max-width: 100%;
+    border: 1px solid var(--axis); background: var(--surface); color: var(--text);
+  }
   #status { color: var(--text-2); font-size: 13px; }
   #status.error { color: var(--error); }
 
@@ -196,6 +200,8 @@
   <div class="toolbar">
     <span class="label">Modèle affiché</span>
     <div class="segmented" id="toggle" role="group" aria-label="Modèle affiché"></div>
+    <label class="label" for="version" id="version-label">Version</label>
+    <select id="version"></select>
     <span id="status" role="status"></span>
   </div>
 
@@ -250,11 +256,14 @@ const METRICS = [
 ];
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-const state = { models: [], current: null, result: null };
+const state = { models: [], current: null, result: null, versions: {} };
 const $ = (id) => document.getElementById(id);
 const label = (name) => LABELS[name] || name;
 const color = (name, i) => COLORS[name] || ["var(--m1)", "var(--m2)"][i % 2];
 const fmt = (x) => x.toFixed(2);
+/* version chosen for a model (its production version by default), and its test metrics */
+const chosenVersion = (m) => state.versions[m.name] || m.version;
+const testMetrics = (m) => (m.versions.find((v) => v.id === chosenVersion(m)) || m).test_metrics;
 
 function el(tag, attrs = {}, text) {
   const node = tag.startsWith("svg:")
@@ -281,9 +290,27 @@ function renderToggle() {
   state.models.forEach((m, i) => {
     const b = el("button", { type: "button", "aria-pressed": String(m.name === state.current) });
     b.append(el("span", { class: "swatch", style: `background:${color(m.name, i)}` }), label(m.name));
-    b.addEventListener("click", () => { state.current = m.name; renderToggle(); render(); });
+    b.addEventListener("click", () => {
+      state.current = m.name; renderToggle(); renderVersion(); render();
+    });
     box.append(b);
   });
+}
+
+/* ---------- version of the displayed model ---------- */
+function renderVersion() {
+  const info = state.models.find((m) => m.name === state.current);
+  const select = $("version");
+  const show = info.versions.length > 0;
+  select.hidden = $("version-label").hidden = !show;
+  if (!show) return;
+  select.replaceChildren(...info.versions.map((v) => {
+    const parts = [v.id];
+    if (v.production) parts.push("production");
+    if (v.val_metrics) parts.push(`F1 validation ${fmt(v.val_metrics.f1_micro)}`);
+    return el("option", { value: v.id }, parts.join(" · "));
+  }));
+  select.value = chosenVersion(info);
 }
 
 /* ---------- left panel: tags of the selected model ---------- */
@@ -294,7 +321,7 @@ function renderTags() {
   const c = color(state.current, i);
 
   $("tags-title").textContent = `Tags suggérés — ${label(state.current)}`;
-  $("tags-sub").textContent = (info.version ? `Version ${info.version} · ` : "") +
+  $("tags-sub").textContent = (res.version ? `Version ${res.version} · ` : "") +
     `Retenus : score ≥ seuil (${fmt(res.threshold)}), et au moins un tag par question.`;
 
   $("chips").replaceChildren(...res.predicted.map((t) => {
@@ -318,16 +345,17 @@ function renderTags() {
   $("bars-legend").textContent =
     "Les 8 tags les plus probables. En couleur : retenus ; en gris : sous le seuil (pointillés).";
 
-  /* test-set metrics, with the other model for comparison */
-  const others = state.models.filter((m) => m.name !== state.current && m.test_metrics);
-  $("metrics-title").textContent = info.test_metrics
+  /* test-set metrics of the chosen versions, with the other model for comparison */
+  const metrics = testMetrics(info);
+  const others = state.models.filter((m) => m.name !== state.current && testMetrics(m));
+  $("metrics-title").textContent = metrics
     ? "Scores sur le jeu de test" : "";
-  $("metrics").replaceChildren(...(info.test_metrics ? METRICS.map(([key, name]) => {
+  $("metrics").replaceChildren(...(metrics ? METRICS.map(([key, name]) => {
     const box = el("div", { class: "metric" });
     box.append(el("div", { class: "name" }, name),
-               el("div", { class: "value" }, fmt(info.test_metrics[key])));
+               el("div", { class: "value" }, fmt(metrics[key])));
     for (const o of others) {
-      box.append(el("div", { class: "other" }, `${label(o.name)} : ${fmt(o.test_metrics[key])}`));
+      box.append(el("div", { class: "other" }, `${label(o.name)} : ${fmt(testMetrics(o)[key])}`));
     }
     return box;
   }) : []));
@@ -481,7 +509,7 @@ async function predict() {
     const response = await fetch("/scores", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, versions: state.versions }),
     });
     if (!response.ok) throw new Error(`erreur ${response.status}`);
     state.result = await response.json();
@@ -508,7 +536,9 @@ async function uploadFile(file) {
   const body = new FormData();
   body.append("file", file);
   try {
-    const response = await fetch("/predict-file", { method: "POST", body });
+    const query = new URLSearchParams(
+      Object.entries(state.versions).map(([name, id]) => ["version", `${name}:${id}`]));
+    const response = await fetch(`/predict-file?${query}`, { method: "POST", body });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       throw new Error(typeof payload.detail === "string" ? payload.detail : `erreur ${response.status}`);
@@ -534,6 +564,8 @@ function renderFileResults() {
   const summary = el("p");
   summary.append(el("b", {}, d.filename || "fichier"), ` · ${plural(d.n_titles, "titre")}`);
   if (d.n_duplicates) summary.append(` (${plural(d.n_duplicates, "doublon")} ignoré${d.n_duplicates > 1 ? "s" : ""})`);
+  const versions = names.filter((n) => d.versions[n]).map((n) => `${label(n)} ${d.versions[n]}`);
+  if (versions.length) summary.append(` · version${versions.length > 1 ? "s" : ""} : ${versions.join(", ")}`);
   if (names.length === 2) {
     const share = Math.round((100 * d.rows.filter(agree).length) / d.rows.length);
     summary.append(` · les deux modèles proposent exactement les mêmes tags pour ${share} % des titres`);
@@ -647,7 +679,12 @@ async function init() {
     return;
   }
   state.current = state.models[0].name;
+  $("version").addEventListener("change", (e) => {
+    state.versions[state.current] = e.target.value;
+    predict();
+  });
   renderToggle();
+  renderVersion();
   predict();
 }
 

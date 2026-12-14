@@ -20,16 +20,28 @@ def test_health(client):
 
 @pytest.fixture
 def model_type_dir(toy_model, tmp_path):
-    """Production version 20260101-000000, and a candidate 20260201-000000."""
+    """Production version 20260101-000000 (threshold 0.3), a candidate 20260201-000000
+    (threshold 0.4), and a candidate 20260301-000000 whose weights are not on this machine."""
     type_dir = tmp_path / "franklin_kalfadang_tfidf_logreg"
-    for version in ("20260101-000000", "20260201-000000"):
+    for version, threshold in [
+        ("20260101-000000", 0.3),
+        ("20260201-000000", 0.4),
+        ("20260301-000000", 0.5),
+    ]:
+        toy_model.threshold = threshold
         toy_model.save(
             type_dir / version,
             extra_metadata={
                 "data_fingerprint": f"data-{version}",
-                "test_metrics": {"f1_micro": 0.5},
+                "test_metrics": {"f1_micro": threshold},
+                "val_metrics": {"f1_micro": threshold + 0.1},
+                "trained_at": f"{version[:4]}-{version[4:6]}-01T00:00:00Z",
             },
         )
+    toy_model.threshold = 0.3
+    for path in (type_dir / "20260301-000000").iterdir():
+        if path.name != "metadata.json":
+            path.unlink()
     (type_dir / POINTER_FILE).write_text("20260101-000000\n")
     return type_dir
 
@@ -53,8 +65,24 @@ def test_health_and_models_show_the_production_version(model_type_dir, monkeypat
         {
             "name": "tfidf_logreg",
             "threshold": 0.3,
-            "test_metrics": {"f1_micro": 0.5},
+            "test_metrics": {"f1_micro": 0.3},
             "version": "20260101-000000",
+            "versions": [
+                {
+                    "id": "20260201-000000",
+                    "production": False,
+                    "trained_at": "2026-02-01T00:00:00Z",
+                    "val_metrics": {"f1_micro": 0.5},
+                    "test_metrics": {"f1_micro": 0.4},
+                },
+                {
+                    "id": "20260101-000000",
+                    "production": True,
+                    "trained_at": "2026-01-01T00:00:00Z",
+                    "val_metrics": {"f1_micro": 0.4},
+                    "test_metrics": {"f1_micro": 0.3},
+                },
+            ],
         }
     ]
 
@@ -64,6 +92,67 @@ def test_an_explicit_candidate_version_is_served_and_shown(model_type_dir, monke
 
     assert health["version"] == "20260201-000000"
     assert models[0]["version"] == "20260201-000000"
+    assert [(v["id"], v["production"]) for v in models[0]["versions"]] == [
+        ("20260201-000000", False)
+    ]
+
+
+@pytest.fixture
+def versions_client(model_type_dir, monkeypatch):
+    monkeypatch.setenv("SO_TAGGER_MODEL_DIR", str(model_type_dir))
+    with TestClient(create_app()) as client:
+        yield client
+
+
+def test_predict_answers_with_the_chosen_version(versions_client):
+    titles = {"titles": ["python list sort"]}
+
+    default = versions_client.post("/predict", json=titles).json()
+    chosen = versions_client.post("/predict", json={**titles, "version": "20260201-000000"})
+    production = versions_client.post("/predict", json={**titles, "version": "20260101-000000"})
+
+    assert default["version"] == "20260101-000000"
+    assert chosen.status_code == 200 and chosen.json()["version"] == "20260201-000000"
+    assert production.json() == default
+    assert versions_client.get("/health").json()["version"] == "20260101-000000"
+
+
+@pytest.mark.parametrize("version", ["20990101-000000", "20260301-000000", "../x"])
+def test_a_version_not_available_here_is_404_listing_the_available_ones(versions_client, version):
+    response = versions_client.post("/predict", json={"titles": ["java"], "version": version})
+
+    assert response.status_code == 404
+    assert "20260201-000000" in response.json()["detail"]
+    assert "20260101-000000" in response.json()["detail"]
+
+
+def test_scores_use_the_chosen_version_of_each_model(versions_client):
+    body = versions_client.post(
+        "/scores",
+        json={"title": "python list sort", "versions": {"tfidf_logreg": "20260201-000000"}},
+    ).json()
+
+    (scores,) = body["models"]
+    assert (scores["version"], scores["threshold"]) == ("20260201-000000", 0.4)
+    default = versions_client.post("/scores", json={"title": "python list sort"}).json()
+    assert (default["models"][0]["version"], default["models"][0]["threshold"]) == (
+        "20260101-000000",
+        0.3,
+    )
+    unknown = versions_client.post("/scores", json={"title": "x", "versions": {"nope": "1"}})
+    assert unknown.status_code == 404
+
+
+def test_predict_file_uses_the_chosen_versions(versions_client):
+    chosen = upload(versions_client, "q.txt", b"java", version="tfidf_logreg:20260201-000000")
+    default = upload(versions_client, "q.txt", b"java")
+
+    assert chosen.json()["versions"] == {"tfidf_logreg": "20260201-000000"}
+    assert default.json()["versions"] == {"tfidf_logreg": "20260101-000000"}
+    assert upload(versions_client, "q.txt", b"java", version="tfidf_logreg").status_code == 422
+    assert upload(versions_client, "q.txt", b"java", version="nope:1").status_code == 404
+    missing = upload(versions_client, "q.txt", b"java", version="tfidf_logreg:20990101-000000")
+    assert missing.status_code == 404
 
 
 def test_predict_returns_one_tag_list_per_title(client):
@@ -90,7 +179,13 @@ def test_home_page_is_served(client):
 
 def test_models_lists_loaded_models(client):
     assert client.get("/models").json() == [
-        {"name": "tfidf_logreg", "threshold": 0.3, "test_metrics": None, "version": None}
+        {
+            "name": "tfidf_logreg",
+            "threshold": 0.3,
+            "test_metrics": None,
+            "version": None,
+            "versions": [],
+        }
     ]
 
 
@@ -120,7 +215,7 @@ def test_models_that_cannot_be_loaded_are_skipped(toy_model, tmp_path):
     loaded = load_available_models([tmp_path / "missing", tmp_path / "toy"])
 
     assert list(loaded) == ["tfidf_logreg"]
-    assert loaded["tfidf_logreg"].test_metrics == {"f1_micro": 0.5}
+    assert loaded["tfidf_logreg"].default.test_metrics == {"f1_micro": 0.5}
     with pytest.raises(RuntimeError):
         load_available_models([tmp_path / "missing"])
 
