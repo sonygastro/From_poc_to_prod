@@ -1,0 +1,68 @@
+name: Entraîner une version candidate
+
+# Trains a TF-IDF candidate version from main, tries to promote it, and opens a pull request with
+# the result (scripts/train_candidate.sh): the version's metadata and report, plus its weights
+# and the PRODUCTION pointer if the promotion accepted it. Merging the pull request is the human
+# check; the CI then deploys. Setup and how to read the pull request: README, "Entraîner depuis
+# GitHub".
+
+on:
+  workflow_dispatch:
+    inputs:
+      C:
+        description: "C : inverse de la régularisation de TF-IDF + LogReg (10 pour la version de production livrée)"
+        required: true
+        default: "10"
+      seed:
+        description: "seed : graine du découpage train / val / test. Une autre que 42 change l'empreinte des données : la promotion sera refusée."
+        required: true
+        default: "42"
+
+permissions:
+  contents: write       # push the branch
+  pull-requests: write  # open the pull request
+  actions: write        # run the CI on the branch
+
+concurrency:
+  group: train-candidate
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    env:
+      OUT: ${{ runner.temp }}/candidate
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.0"  # same as the CI
+      - name: Install (without the deep-learning extra)
+        run: uv sync
+      - name: Train, try the promotion, commit on a new branch
+        env:
+          C: ${{ inputs.C }}
+          SEED: ${{ inputs.seed }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/train_candidate.sh "$C" "$SEED"
+      - name: Push the branch, run the CI on it, open the pull request
+        run: |
+          branch=$(cat "$OUT/branch")
+          git push origin "$branch"
+          # A pull request opened with the GITHUB_TOKEN triggers no workflow, but workflow_dispatch
+          # does: the CI runs on the branch, and its checks show on the pull request.
+          gh workflow run ci.yml --ref "$branch"
+          if url=$(gh pr create --base main --head "$branch" --title "$(cat "$OUT/title")" --body-file "$OUT/body.md"); then
+            echo "Pull request : $url" >> "$GITHUB_STEP_SUMMARY"
+          else
+            compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+            echo "::warning title=Pull request not opened::GitHub Actions may not create pull requests in this repository (README, « Entraîner depuis GitHub »). Open it by hand: $compare"
+            echo "Pull request à ouvrir à la main : $compare" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo >> "$GITHUB_STEP_SUMMARY"
+          cat "$OUT/body.md" >> "$GITHUB_STEP_SUMMARY"

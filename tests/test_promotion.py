@@ -6,6 +6,7 @@ import pytest
 from so_tagger.config import PROJECT_ROOT
 from so_tagger.labels import LabelSpace
 from so_tagger.models.ml import TfidfLogRegTagger
+from so_tagger.promote import summary_markdown
 from so_tagger.registry import POINTER_FILE, create_version, production_version, promote
 
 FINGERPRINT = "same-data"
@@ -151,3 +152,30 @@ def test_promoted_weights_become_committable(tmp_path, type_dir, toy_model, toy_
     status = git(tmp_path, "status", "--porcelain", "--untracked-files=all")
     assert f"A  {weights}" in status
     assert f"models/{type_dir.name}/{POINTER_FILE}" in status
+
+
+def test_summary_of_an_accepted_promotion(type_dir, toy_model, bad_model, toy_posts):
+    production = new_version(type_dir, bad_model, test_f1=0.2)
+    promote(type_dir, production, toy_posts, FINGERPRINT)
+    candidate = new_version(type_dir, toy_model, test_f1=0.7)
+    decision = promote(type_dir, candidate, toy_posts, FINGERPRINT)
+
+    summary = summary_markdown("tfidf_logreg", candidate, decision)
+
+    assert summary.startswith(f"### ✅ Promotion acceptée : `tfidf_logreg` `{candidate}`")
+    assert f"**{decision.f1_delta:+.4f}**" in summary
+    assert "| f1_micro | 0.7 | 0.2 |" in summary
+    assert "pour mémoire" in summary
+
+
+def test_summary_of_a_refused_promotion_without_comparison(type_dir, toy_model, toy_posts):
+    production = new_version(type_dir, toy_model)
+    promote(type_dir, production, toy_posts, FINGERPRINT)
+    candidate = new_version(type_dir, toy_model, fingerprint="other-data")
+    decision = promote(type_dir, candidate, toy_posts, FINGERPRINT)
+
+    summary = summary_markdown("tfidf_logreg", candidate, decision)
+
+    assert summary.startswith("### ❌ Promotion refusée")
+    assert decision.reason in summary
+    assert "Écart" not in summary and "| métrique |" not in summary
