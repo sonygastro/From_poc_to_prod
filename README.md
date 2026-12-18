@@ -244,13 +244,16 @@ avec leur version et leurs scores de test, `/scores` renvoie le score de chaque 
 **Choisir une version de modèle.** Par défaut, chaque modèle répond avec sa version de production, mais
 toute version dont les poids sont présents peut être choisie : une ancienne version de production (ses
 poids sont dans git), ou en local une version candidate qu'on vient d'entraîner. `/models` liste ces
-versions pour chaque modèle (la plus récente d'abord, avec ses scores de validation et de test, et
-laquelle est en production). `/predict` accepte un champ `"version"`, `/scores` un champ
+versions pour chaque modèle (la plus récente d'abord, avec ses hyperparamètres, ses scores de validation
+et de test, et laquelle est en production), ainsi que les versions candidates dont seules les métadonnées
+sont là (`"has_weights": false`) : elles sont listées pour suivre les entraînements, mais pas choisissables. `/predict` accepte un champ `"version"`, `/scores` un champ
 `"versions": {"tfidf_logreg": "<identifiant>"}`, `/predict-file` un paramètre répétable
 `version=tfidf_logreg:<identifiant>` ; chaque réponse indique la version qui a répondu. Une version
 absente donne une erreur 404 qui liste les versions disponibles. Sur la page de test, la liste déroulante
 **Version** s'applique au modèle affiché, pour un titre comme pour un fichier, et le tableau **Versions du
-modèle** montre ce qu'on choisit : date d'entraînement, F1 de validation et de test, commit du code (lien
+modèle** de l'onglet Modèles montre toutes les versions connues, les versions candidates sans poids grisées :
+date d'entraînement, hyperparamètres, F1 de validation (celle qui décide d'une promotion) et de test (pour
+mémoire), commit du code (lien
 vers GitHub, signalé s'il y avait des modifications non committées) et empreinte des données (signalée si elle
 diffère de celle de la version de production). Un clic sur une ligne choisit cette version. Choisir une version ne change
 pas la version de production : seule une promotion le fait.

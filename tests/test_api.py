@@ -23,15 +23,16 @@ def model_type_dir(toy_model, tmp_path):
     """Production version 20260101-000000 (threshold 0.3), a candidate 20260201-000000
     (threshold 0.4), and a candidate 20260301-000000 whose weights are not on this machine."""
     type_dir = tmp_path / "franklin_kalfadang_tfidf_logreg"
-    for version, threshold in [
-        ("20260101-000000", 0.3),
-        ("20260201-000000", 0.4),
-        ("20260301-000000", 0.5),
+    for version, threshold, C in [
+        ("20260101-000000", 0.3, 10.0),
+        ("20260201-000000", 0.4, 1.0),
+        ("20260301-000000", 0.5, 30.0),
     ]:
         toy_model.threshold = threshold
         toy_model.save(
             type_dir / version,
             extra_metadata={
+                "hyperparams": {"C": C},
                 "data_fingerprint": f"data-{version}",
                 "test_metrics": {"f1_micro": threshold},
                 "val_metrics": {"f1_micro": threshold + 0.1},
@@ -71,9 +72,23 @@ def test_health_and_models_show_the_production_version(model_type_dir, monkeypat
             "version": "20260101-000000",
             "versions": [
                 {
+                    "id": "20260301-000000",
+                    "production": False,
+                    "has_weights": False,
+                    "trained_at": "2026-03-01T00:00:00Z",
+                    "hyperparams": {"C": 30.0},
+                    "val_metrics": {"f1_micro": 0.6},
+                    "test_metrics": {"f1_micro": 0.5},
+                    "git_commit": "commit-20260301-000000",
+                    "git_dirty": False,
+                    "data_fingerprint": "data-20260301-000000",
+                },
+                {
                     "id": "20260201-000000",
                     "production": False,
+                    "has_weights": True,
                     "trained_at": "2026-02-01T00:00:00Z",
+                    "hyperparams": {"C": 1.0},
                     "val_metrics": {"f1_micro": 0.5},
                     "test_metrics": {"f1_micro": 0.4},
                     "git_commit": "commit-20260201-000000",
@@ -83,7 +98,9 @@ def test_health_and_models_show_the_production_version(model_type_dir, monkeypat
                 {
                     "id": "20260101-000000",
                     "production": True,
+                    "has_weights": True,
                     "trained_at": "2026-01-01T00:00:00Z",
+                    "hyperparams": {"C": 10.0},
                     "val_metrics": {"f1_micro": 0.4},
                     "test_metrics": {"f1_micro": 0.3},
                     "git_commit": "commit-20260101-000000",

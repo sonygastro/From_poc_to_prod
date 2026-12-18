@@ -15,6 +15,7 @@ from so_tagger.registry import (
     create_version,
     data_fingerprint,
     git_state,
+    known_versions,
     production_version,
 )
 
@@ -82,6 +83,20 @@ def test_available_versions_are_those_with_weights_most_recent_first(model_type_
 
     assert available_versions(model_type_dir) == ["20260201-000000", "20260101-000000"]
     assert available_versions(model_type_dir / "missing") == []
+
+
+def test_known_versions_include_those_without_weights(model_type_dir):
+    without_weights = model_type_dir / "20260301-000000"
+    without_weights.mkdir()
+    (without_weights / METADATA_FILE).write_text("{}")
+    (model_type_dir / "not-a-version").mkdir()
+
+    assert known_versions(model_type_dir) == [
+        "20260301-000000",
+        "20260201-000000",
+        "20260101-000000",
+    ]
+    assert known_versions(model_type_dir / "missing") == []
 
 
 def test_pointer_to_a_missing_version_is_an_explicit_error(model_type_dir):

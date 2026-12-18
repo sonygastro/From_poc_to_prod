@@ -6,7 +6,7 @@
 Endpoints:
   GET  /          test page: suggested tags per model + the words behind each tag
   GET  /health    liveness, default model, its version and data fingerprint
-  GET  /models    loaded models, their version, threshold, test metrics and selectable versions
+  GET  /models    loaded models, their version, threshold, test metrics and every known version
   POST /predict   suggested tags for a batch of titles (optional "model" and "version")
   POST /scores    every tag's score for one title, from every loaded model
   POST /predict-file  suggested tags for every title of an uploaded .csv or .txt file
@@ -43,7 +43,7 @@ from so_tagger.config import MODELS_DIR, model_dir_name
 from so_tagger.metrics import binarize
 from so_tagger.models import TagModel, load_model
 from so_tagger.models.base import load_metadata
-from so_tagger.registry import available_versions, resolve_version_dir
+from so_tagger.registry import available_versions, known_versions, resolve_version_dir
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +86,9 @@ class PredictResponse(BaseModel):
 class VersionInfo(BaseModel):
     id: str
     production: bool
+    has_weights: bool  # selectable; a candidate never promoted has only its metadata here
     trained_at: str | None
+    hyperparams: dict[str, Any] | None
     val_metrics: dict[str, float] | None
     test_metrics: dict[str, float] | None
     git_commit: str | None  # commit of the code that trained it
@@ -99,7 +101,7 @@ class ModelInfo(BaseModel):
     threshold: float
     test_metrics: dict[str, float] | None
     version: str | None  # version served by default; None for a model not loaded from disk
-    versions: list[VersionInfo]  # selectable versions, the most recent first
+    versions: list[VersionInfo]  # every known version, the most recent first
 
 
 class ScoresRequest(BaseModel):
@@ -259,8 +261,11 @@ class ServedType:
             return self._loaded[version]
 
     def describe(self) -> list[VersionInfo]:
+        """Every known version, selectable or not (metadata only), the most recent first."""
+        known = self.versions() if self.type_dir is None else known_versions(self.type_dir)
+        selectable = set(self.versions())
         infos = []
-        for version in self.versions():
+        for version in known:
             if version == self.default.version:
                 metadata = self.default.metadata
             else:
@@ -269,7 +274,9 @@ class ServedType:
                 VersionInfo(
                     id=version,
                     production=self.type_dir is not None and version == self.default.version,
+                    has_weights=version in selectable,
                     trained_at=metadata.get("trained_at"),
+                    hyperparams=metadata.get("hyperparams"),
                     val_metrics=metadata.get("val_metrics"),
                     test_metrics=metadata.get("test_metrics"),
                     git_commit=metadata.get("git_commit"),
