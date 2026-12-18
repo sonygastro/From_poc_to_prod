@@ -35,6 +35,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
     margin: 0; background: var(--page); color: var(--text);
     font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -51,7 +52,15 @@
   .card h2 { font-size: 16px; margin: 0 0 4px; }
   .card .sub { color: var(--text-2); font-size: 13px; margin: 0 0 16px; }
 
-  form { margin-top: 24px; }
+  .tabs { display: flex; gap: 4px; margin-top: 24px; border-bottom: 1px solid var(--border); }
+  .tabs button {
+    border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 10px 14px;
+    background: transparent; color: var(--text-2); font-weight: 600;
+  }
+  .tabs button:hover { color: var(--text); }
+  .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
+  .modes { margin-bottom: 16px; }
+
   .ask { display: flex; gap: 8px; }
   .ask input {
     flex: 1; font: inherit; padding: 10px 12px; border-radius: 8px;
@@ -70,7 +79,7 @@
   }
   .examples button:hover { color: var(--text); border-color: var(--axis); }
 
-  .toolbar { display: flex; align-items: center; gap: 12px; margin: 24px 0 12px; flex-wrap: wrap; }
+  .toolbar { display: flex; align-items: center; gap: 12px; margin: 16px 0; flex-wrap: wrap; }
   .toolbar .label { color: var(--text-2); font-size: 13px; }
   .segmented {
     display: inline-flex; padding: 3px; border-radius: 10px; background: var(--grid); gap: 2px;
@@ -79,7 +88,7 @@
     display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 8px;
     padding: 6px 14px; background: transparent; color: var(--text-2);
   }
-  .segmented button[aria-pressed="true"] {
+  .segmented button[aria-pressed="true"], .segmented button[aria-selected="true"] {
     background: var(--surface); color: var(--text); font-weight: 600;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
   }
@@ -91,7 +100,7 @@
   #status { color: var(--text-2); font-size: 13px; }
   #status.error { color: var(--error); }
 
-  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
   @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
 
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; min-height: 34px; }
@@ -109,12 +118,12 @@
   .thr { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed var(--text-2); }
   .bars-legend { color: var(--text-2); font-size: 12px; margin-top: 10px; }
 
-  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 20px; }
+  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 560px) { .metrics { grid-template-columns: repeat(2, 1fr); } }
   .metric { border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
   .metric .name { color: var(--text-2); font-size: 12px; }
   .metric .value { font-size: 20px; font-weight: 600; }
   .metric .other { color: var(--text-2); font-size: 12px; }
-  .metrics-title { margin: 24px 0 0; font-size: 13px; color: var(--text-2); }
 
   .why-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
   .why-tags button {
@@ -136,7 +145,6 @@
   th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
   th { color: var(--text-2); font-weight: 500; }
 
-  .upload { margin-top: 16px; }
   .upload code { font-size: 12px; }
   .drop {
     position: relative; display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -173,7 +181,6 @@
   .file-note { font-size: 12px; color: var(--text-2); margin: 8px 0 0; }
 
   .versions { margin-top: 16px; }
-  .versions[hidden] { display: none; }
   .versions-wrap { overflow-x: auto; }
   .versions table { margin: 0; font-size: 13px; }
   .versions td.num, .versions th.num { text-align: right; }
@@ -196,15 +203,12 @@
       · <a href="/docs">API</a></p>
   </header>
 
-  <form id="ask-form" class="card">
-    <div class="ask">
-      <input id="title" name="title" maxlength="300" autocomplete="off"
-             aria-label="Titre de la question" placeholder="Titre de la question…"
-             value="How to use LINQ group by in C#">
-      <button class="primary" type="submit">Prédire</button>
-    </div>
-    <div class="examples" id="examples"><span>Exemples :</span></div>
-  </form>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Sections">
+    <button type="button" role="tab" id="tab-predire" data-view="predire"
+            aria-controls="panel-predire">Prédire</button>
+    <button type="button" role="tab" id="tab-modeles" data-view="modeles"
+            aria-controls="panel-modeles">Modèles</button>
+  </div>
 
   <div class="toolbar">
     <span class="label">Modèle affiché</span>
@@ -214,44 +218,71 @@
     <span id="status" role="status"></span>
   </div>
 
-  <div class="grid">
-    <section class="card" aria-labelledby="tags-title">
-      <h2 id="tags-title">Tags suggérés</h2>
-      <p class="sub" id="tags-sub"></p>
-      <div class="chips" id="chips"></div>
-      <div class="bars" id="bars"></div>
-      <div class="bars-legend" id="bars-legend"></div>
-      <p class="metrics-title" id="metrics-title"></p>
+  <section id="panel-predire" role="tabpanel" aria-labelledby="tab-predire">
+    <div class="segmented modes" id="modes" role="tablist" aria-label="Que prédire ?">
+      <button type="button" role="tab" id="mode-titre" data-view="titre"
+              aria-controls="panel-titre">Un titre</button>
+      <button type="button" role="tab" id="mode-fichier" data-view="fichier"
+              aria-controls="panel-fichier">Un fichier</button>
+    </div>
+
+    <div id="panel-titre" role="tabpanel" aria-labelledby="mode-titre">
+      <form id="ask-form" class="card">
+        <div class="ask">
+          <input id="title" name="title" maxlength="300" autocomplete="off"
+                 aria-label="Titre de la question" placeholder="Titre de la question…"
+                 value="How to use LINQ group by in C#">
+          <button class="primary" type="submit">Prédire</button>
+        </div>
+        <div class="examples" id="examples"><span>Exemples :</span></div>
+      </form>
+
+      <div class="grid">
+        <section class="card" aria-labelledby="tags-title">
+          <h2 id="tags-title">Tags suggérés</h2>
+          <p class="sub" id="tags-sub"></p>
+          <div class="chips" id="chips"></div>
+          <div class="bars" id="bars"></div>
+          <div class="bars-legend" id="bars-legend"></div>
+        </section>
+
+        <section class="card" aria-labelledby="why-title">
+          <h2 id="why-title">Pourquoi ces tags ?</h2>
+          <p class="sub">Choisissez un tag : les mots du titre qui font monter son score sont surlignés, ceux
+            qui le font baisser sont soulignés en pointillés.</p>
+          <div id="why"></div>
+        </section>
+      </div>
+    </div>
+
+    <section class="card upload" id="panel-fichier" role="tabpanel" aria-labelledby="mode-fichier">
+      <h2 id="file-title">Prédire tout un fichier</h2>
+      <p class="sub">CSV avec une colonne <code>title</code> (sinon la première colonne est utilisée)
+        ou TXT avec un titre par ligne · 5 000 titres et 5 Mo au maximum · un titre en double n'est prédit
+        qu'une fois.</p>
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept=".csv,.txt,text/csv,text/plain">
+        <span>Glissez un fichier ici ou <u>choisissez-le</u></span>
+      </label>
+      <div id="file-status" role="status"></div>
+      <div id="file-results"></div>
+    </section>
+  </section>
+
+  <section id="panel-modeles" role="tabpanel" aria-labelledby="tab-modeles">
+    <section class="card" id="metrics-card" aria-labelledby="metrics-title" hidden>
+      <h2 id="metrics-title">Scores sur le jeu de test</h2>
+      <p class="sub" id="metrics-sub"></p>
       <div class="metrics" id="metrics"></div>
     </section>
 
-    <section class="card" aria-labelledby="why-title">
-      <h2 id="why-title">Pourquoi ces tags ?</h2>
-      <p class="sub">Choisissez un tag : les mots du titre qui font monter son score sont surlignés, ceux
-        qui le font baisser sont soulignés en pointillés.</p>
-      <div id="why"></div>
+    <section class="card versions" id="versions-card" aria-labelledby="versions-title" hidden>
+      <h2 id="versions-title">Versions du modèle</h2>
+      <p class="sub">Chaque entraînement crée une version ; la version de production répond par défaut.
+        Cliquez une ligne pour prédire avec cette version. Les F1 de validation ne se comparent qu'entre
+        versions entraînées sur les mêmes données (même empreinte).</p>
+      <div class="versions-wrap" id="versions"></div>
     </section>
-  </div>
-
-  <section class="card versions" id="versions-card" aria-labelledby="versions-title" hidden>
-    <h2 id="versions-title">Versions du modèle</h2>
-    <p class="sub">Chaque entraînement crée une version ; la version de production répond par défaut.
-      Cliquez une ligne pour prédire avec cette version. Les F1 de validation ne se comparent qu'entre
-      versions entraînées sur les mêmes données (même empreinte).</p>
-    <div class="versions-wrap" id="versions"></div>
-  </section>
-
-  <section class="card upload" aria-labelledby="file-title">
-    <h2 id="file-title">Prédire tout un fichier</h2>
-    <p class="sub">CSV avec une colonne <code>title</code> (sinon la première colonne est utilisée)
-      ou TXT avec un titre par ligne · 5 000 titres et 5 Mo au maximum · un titre en double n'est prédit
-      qu'une fois.</p>
-    <label class="drop" id="drop">
-      <input type="file" id="file" accept=".csv,.txt,text/csv,text/plain">
-      <span>Glissez un fichier ici ou <u>choisissez-le</u></span>
-    </label>
-    <div id="file-status" role="status"></div>
-    <div id="file-results"></div>
   </section>
 </main>
 
@@ -295,6 +326,48 @@ function el(tag, attrs = {}, text) {
   return node;
 }
 
+/* ---------- tabs: "Prédire" (one title or a file) and "Modèles", kept in the URL hash ---------- */
+const view = { tab: "predire", mode: "titre" };
+const VIEWS = {
+  "#predire": ["predire", null],
+  "#predire/titre": ["predire", "titre"],
+  "#predire/fichier": ["predire", "fichier"],
+  "#modeles": ["modeles", null],
+};
+const hashOf = ({ tab, mode }) => (tab === "modeles" ? "#modeles" : `#predire/${mode}`);
+const go = (tab, mode = view.mode) => { location.hash = hashOf({ tab, mode }); };
+
+function readHash() {
+  const [tab, mode] = VIEWS[location.hash] || ["predire", "titre"];
+  view.tab = tab;
+  if (mode) view.mode = mode;
+  if (location.hash !== hashOf(view)) history.replaceState(null, "", hashOf(view));
+  for (const [tablist, current] of [[$("tabs"), view.tab], [$("modes"), view.mode]]) {
+    for (const tab of tablist.querySelectorAll('[role="tab"]')) {
+      const selected = tab.dataset.view === current;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      $(tab.getAttribute("aria-controls")).hidden = !selected;
+    }
+  }
+}
+
+/* click, or arrow keys / Home / End between the tabs of a tablist */
+function setupTabs(tablist, choose) {
+  const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+  tabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => choose(tab.dataset.view));
+    tab.addEventListener("keydown", (e) => {
+      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      const target = tabs[(next + tabs.length) % tabs.length];
+      choose(target.dataset.view);
+      target.focus();
+    });
+  });
+}
+
 function setStatus(text, isError = false) {
   $("status").textContent = text;
   $("status").className = isError ? "error" : "";
@@ -321,6 +394,7 @@ function renderVersion() {
   const show = info.versions.length > 0;
   select.hidden = $("version-label").hidden = !show;
   renderVersionsTable();
+  renderMetrics();
   if (!show) return;
   select.replaceChildren(...info.versions.map((v) => {
     const parts = [v.id];
@@ -406,7 +480,6 @@ function renderVersionsTable() {
 /* ---------- left panel: tags of the selected model ---------- */
 function renderTags() {
   const i = state.models.findIndex((m) => m.name === state.current);
-  const info = state.models[i];
   const res = state.result.models.find((m) => m.model === state.current);
   const c = color(state.current, i);
 
@@ -434,13 +507,19 @@ function renderTags() {
   }
   $("bars-legend").textContent =
     "Les 8 tags les plus probables. En couleur : retenus ; en gris : sous le seuil (pointillés).";
+}
 
-  /* test-set metrics of the chosen versions, with the other model for comparison */
+/* ---------- "Modèles" tab: test-set metrics of the chosen versions, the other model alongside ---------- */
+function renderMetrics() {
+  const info = state.models.find((m) => m.name === state.current);
   const metrics = testMetrics(info);
+  $("metrics-card").hidden = !metrics;
+  if (!metrics) return;
   const others = state.models.filter((m) => m.name !== state.current && testMetrics(m));
-  $("metrics-title").textContent = metrics
-    ? "Scores sur le jeu de test" : "";
-  $("metrics").replaceChildren(...(metrics ? METRICS.map(([key, name]) => {
+  $("metrics-title").textContent = `Scores sur le jeu de test — ${label(info.name)}`;
+  $("metrics-sub").textContent = (chosenVersion(info) ? `Version ${chosenVersion(info)}. ` : "") +
+    "Mesurés une seule fois, pour le compte rendu : c'est la validation qui décide d'une promotion.";
+  $("metrics").replaceChildren(...METRICS.map(([key, name]) => {
     const box = el("div", { class: "metric" });
     box.append(el("div", { class: "name" }, name),
                el("div", { class: "value" }, fmt(metrics[key])));
@@ -448,7 +527,7 @@ function renderTags() {
       box.append(el("div", { class: "other" }, `${label(o.name)} : ${fmt(testMetrics(o)[key])}`));
     }
     return box;
-  }) : []));
+  }));
 }
 
 /* ---------- right panel: why these tags (word contributions, TF-IDF only) ---------- */
@@ -665,6 +744,7 @@ function renderFileResults() {
       if (names.length === 2) tr.append(el("td", { class: "agree" }, agree(row) ? "oui" : "non"));
       tr.addEventListener("click", () => {
         $("title").value = row.title.slice(0, 300);
+        go("predire", "titre");
         predict();
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
@@ -715,6 +795,10 @@ function setupUpload() {
 }
 
 async function init() {
+  readHash();
+  window.addEventListener("hashchange", readHash);
+  setupTabs($("tabs"), (tab) => go(tab));
+  setupTabs($("modes"), (mode) => go("predire", mode));
   setupUpload();
   for (const text of EXAMPLES) {
     const b = el("button", { type: "button" }, text);
