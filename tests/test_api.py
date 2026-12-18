@@ -185,6 +185,14 @@ def test_home_page_is_served(client):
     assert "StackOverflow Tag Predictor" in response.text
 
 
+def test_home_page_has_predict_and_models_tabs(client):
+    html = client.get("/").text
+
+    for panel in ("panel-predire", "panel-modeles", "panel-titre", "panel-fichier"):
+        assert f'aria-controls="{panel}"' in html
+        assert f'id="{panel}" role="tabpanel"' in html
+
+
 def test_models_lists_loaded_models(client):
     assert client.get("/models").json() == [
         {
