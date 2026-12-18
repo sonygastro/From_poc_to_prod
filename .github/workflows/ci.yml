@@ -44,18 +44,23 @@ jobs:
           served=$(curl -sf localhost:8000/health | jq -r .version)
           echo "pointer: $expected  /health: $served"
           test "$served" = "$expected"
-      - name: Moving the pointer changes the served version, the former one stays selectable, PORT is used
+      - name: Moving the pointer changes the served version, the former one stays selectable, a candidate is listed but not selectable, PORT is used
         run: |
           type_dir=models/franklin_kalfadang_tfidf_logreg
           former=$(tr -d '[:space:]' < $type_dir/PRODUCTION)
           cp -r "$type_dir/$former" "$type_dir/20990101-000000"
           echo 20990101-000000 > "$type_dir/PRODUCTION"
+          mkdir "$type_dir/20000101-000000"  # a candidate never promoted: its metadata only, as in git
+          cp "$type_dir/$former/metadata.json" "$type_dir/20000101-000000/"
           docker build -t so-tagger-moved .
           docker run -d --name api-moved -e PORT=9000 -p 9000:9000 so-tagger-moved
           for i in $(seq 1 30); do curl -sf localhost:9000/health && break; sleep 1; done
           test "$(curl -sf localhost:9000/health | jq -r .version)" = 20990101-000000
-          curl -sf localhost:9000/models | jq -c '.[0].versions | map({id, production})' | tee versions.json
-          test "$(jq -r 'map(.id) | join(" ")' versions.json)" = "20990101-000000 $former"
+          curl -sf localhost:9000/models | jq -c '.[0].versions | map({id, production, has_weights})' | tee versions.json
+          test "$(jq -r 'map(.id) | join(" ")' versions.json)" = "20990101-000000 $former 20000101-000000"
+          test "$(jq -r 'map(.has_weights) | join(" ")' versions.json)" = "true true false"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:9000/predict -H 'Content-Type: application/json' \
+                  -d '{"titles": ["java"], "version": "20000101-000000"}')" = 404
           curl -sf -X POST localhost:9000/predict -H 'Content-Type: application/json' \
                -d "{\"titles\": [\"How to use LINQ group by in C#\"], \"version\": \"$former\"}" | tee chosen.json
           test "$(jq -r .version chosen.json)" = "$former"

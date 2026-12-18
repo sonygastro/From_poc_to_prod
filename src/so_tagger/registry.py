@@ -70,13 +70,20 @@ def resolve_version_dir(directory: str | Path) -> Path:
     return production_dir(directory) if (directory / POINTER_FILE).exists() else directory
 
 
-def available_versions(type_dir: str | Path) -> list[str]:
-    """Versions of a model type whose weights are on this machine, the most recent first."""
+def known_versions(type_dir: str | Path) -> list[str]:
+    """Every version of a model type, weights here or not (metadata only), the most recent first."""
+    from so_tagger.models.base import METADATA_FILE
+
     type_dir = Path(type_dir)
     if not type_dir.is_dir():
         return []
-    versions = (d.name for d in type_dir.iterdir() if d.is_dir() and has_weights(d))
+    versions = (d.name for d in type_dir.iterdir() if (d / METADATA_FILE).is_file())
     return sorted(versions, reverse=True)  # ids are UTC times: name order is time order
+
+
+def available_versions(type_dir: str | Path) -> list[str]:
+    """Versions of a model type whose weights are on this machine, the most recent first."""
+    return [v for v in known_versions(type_dir) if has_weights(Path(type_dir) / v)]
 
 
 def has_weights(version_dir: str | Path) -> bool:

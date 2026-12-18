@@ -208,6 +208,11 @@
     border: 1px solid var(--text); margin-left: 6px;
   }
   .versions .warn { color: var(--error); font-weight: 400; }
+  .versions tbody tr.absent { cursor: default; color: var(--text-2); }
+  .versions tbody tr.absent:hover { background: transparent; }
+  .versions .absent-note { display: block; font-size: 11px; font-weight: 400; }
+  .versions .hp { font-size: 12px; color: var(--text-2); max-width: 22em; }
+  .versions th small { font-weight: 400; }
   .versions a { color: inherit; }
 </style>
 </head>
@@ -309,8 +314,10 @@
     <section class="card versions" id="versions-card" aria-labelledby="versions-title" hidden>
       <h2 id="versions-title">Versions du modèle</h2>
       <p class="sub">Chaque entraînement crée une version ; la version de production répond par défaut.
-        Cliquez une ligne pour prédire avec cette version. Les F1 de validation ne se comparent qu'entre
-        versions entraînées sur les mêmes données (même empreinte).</p>
+        Cliquez une ligne pour prédire avec cette version. Une version candidate jamais promue n'a que ses
+        métadonnées ici : ses poids ne sont pas dans git. C'est la F1 de validation qui décide d'une
+        promotion, et elle ne se compare qu'entre versions entraînées sur les mêmes données (même
+        empreinte) ; la F1 de test est là pour mémoire.</p>
       <div class="versions-wrap" id="versions"></div>
     </section>
   </section>
@@ -422,13 +429,14 @@ function renderToggle() {
 function renderVersion() {
   const info = state.models.find((m) => m.name === state.current);
   const select = $("version");
-  const show = info.versions.length > 0;
+  const selectable = info.versions.filter((v) => v.has_weights);
+  const show = selectable.length > 0;
   select.hidden = $("version-label").hidden = !show;
   renderVersionsTable();
   renderMetrics();
   renderSettings();
   if (!show) return;
-  select.replaceChildren(...info.versions.map((v) => {
+  select.replaceChildren(...selectable.map((v) => {
     const parts = [v.id];
     if (v.production) parts.push("production");
     if (v.val_metrics) parts.push(`F1 validation ${fmt(v.val_metrics.f1_micro)}`);
@@ -448,6 +456,9 @@ const REPO_URL = "https://github.com/sonygastro/From_poc_to_prod";
 const trainedAt = (iso) => (iso ? new Date(iso).toLocaleString("fr-FR",
   { timeZone: "UTC", dateStyle: "short", timeStyle: "short" }) + " UTC" : "—");
 const f1 = (metrics) => (metrics ? fmt(metrics.f1_micro) : "—");
+const hyperparams = (hp) => (hp && Object.keys(hp).length
+  ? Object.entries(hp).map(([k, v]) => `${k}=${v}`).join(", ") : "—");
+const ABSENT = "Poids absents sur ce serveur : version candidate jamais promue, ses poids ne sont pas dans git.";
 
 function renderVersionsTable() {
   const info = state.models.find((m) => m.name === state.current);
@@ -459,16 +470,23 @@ function renderVersionsTable() {
   const production = info.versions.find((v) => v.production);
 
   const head = el("tr");
-  for (const [text, cls] of [["Version"], ["Entraînée le"], ["F1 validation", "num"],
-                             ["F1 test", "num"], ["Code"], ["Données"]]) {
-    head.append(el("th", cls ? { class: cls } : {}, text));
+  for (const [text, cls, note] of [["Version"], ["Entraînée le"], ["Hyperparamètres"],
+                                   ["F1 validation", "num"], ["F1 test", "num", "pour mémoire"],
+                                   ["Code"], ["Données"]]) {
+    const th = el("th", cls ? { class: cls } : {}, text);
+    if (note) th.append(el("br"), el("small", {}, note));
+    head.append(th);
   }
   const rows = info.versions.map((v) => {
     const isChosen = v.id === chosen;
-    const tr = el("tr", { class: isChosen ? "chosen" : "", tabindex: "0", "aria-selected": String(isChosen),
-                          title: isChosen ? "Version utilisée pour les prédictions" : "Prédire avec cette version" });
+    const selectable = v.has_weights && !isChosen;
+    const tr = el("tr", v.has_weights
+      ? { class: isChosen ? "chosen" : "", tabindex: "0", "aria-selected": String(isChosen),
+          title: isChosen ? "Version utilisée pour les prédictions" : "Prédire avec cette version" }
+      : { class: "absent", "aria-disabled": "true", title: ABSENT });
     const id = el("td", {}, v.id);
     if (v.production) id.append(el("span", { class: "badge" }, "production"));
+    if (!v.has_weights) id.append(el("span", { class: "absent-note" }, "poids absents sur ce serveur"));
 
     const code = el("td");
     if (v.git_commit) {
@@ -490,13 +508,14 @@ function renderVersionsTable() {
         title: "Pas les mêmes données que la version de production : scores non comparables" }, " ≠ production"));
     }
 
-    tr.append(id, el("td", {}, trainedAt(v.trained_at)), el("td", { class: "num" }, f1(v.val_metrics)),
-              el("td", { class: "num" }, f1(v.test_metrics)), code, data);
+    tr.append(id, el("td", {}, trainedAt(v.trained_at)), el("td", { class: "hp" }, hyperparams(v.hyperparams)),
+              el("td", { class: "num" }, f1(v.val_metrics)), el("td", { class: "num" }, f1(v.test_metrics)),
+              code, data);
     tr.addEventListener("click", (e) => {
-      if (!e.target.closest("a") && !isChosen) chooseVersion(v.id);
+      if (!e.target.closest("a") && selectable) chooseVersion(v.id);
     });
     tr.addEventListener("keydown", (e) => {
-      if ((e.key === "Enter" || e.key === " ") && !isChosen) { e.preventDefault(); chooseVersion(v.id); }
+      if ((e.key === "Enter" || e.key === " ") && selectable) { e.preventDefault(); chooseVersion(v.id); }
     });
     return tr;
   });
