@@ -58,8 +58,11 @@ jobs:
           for i in $(seq 1 30); do curl -sf localhost:9000/health && break; sleep 1; done
           test "$(curl -sf localhost:9000/health | jq -r .version)" = 20990101-000000
           curl -sf localhost:9000/models | jq -c '.[0].versions | map({id, production, has_weights})' | tee versions.json
-          test "$(jq -r 'map(.id) | join(" ")' versions.json)" = "20990101-000000 $former 20000101-000000"
-          test "$(jq -r 'map(.has_weights) | join(" ")' versions.json)" = "true true false"
+          # real candidates may be listed too: check only the versions set up here, and the order
+          jq -e 'map(.id) == (map(.id) | sort | reverse)' versions.json
+          test "$(jq -r '.[0] | "\(.id) \(.production) \(.has_weights)"' versions.json)" = "20990101-000000 true true"
+          test "$(jq -r --arg v "$former" '.[] | select(.id == $v) | "\(.production) \(.has_weights)"' versions.json)" = "false true"
+          test "$(jq -r '.[] | select(.id == "20000101-000000") | .has_weights' versions.json)" = false
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:9000/predict -H 'Content-Type: application/json' \
                   -d '{"titles": ["java"], "version": "20000101-000000"}')" = 404
           curl -sf -X POST localhost:9000/predict -H 'Content-Type: application/json' \
