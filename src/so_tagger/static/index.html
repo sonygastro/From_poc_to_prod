@@ -61,6 +61,22 @@
   .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
   .modes { margin-bottom: 16px; }
 
+  .settings { padding: 0; margin-bottom: 16px; }
+  .settings summary { padding: 12px 20px; cursor: pointer; font-size: 14px; }
+  .settings summary span { color: var(--text-2); }
+  .settings-body {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 0 20px 16px;
+  }
+  .settings-body label { color: var(--text-2); font-size: 13px; }
+  .settings-body input[type="range"] { flex: 1; min-width: 160px; accent-color: var(--text); }
+  .settings-body output { font-variant-numeric: tabular-nums; min-width: 2.5em; font-weight: 600; }
+  .settings-body input[type="number"] {
+    font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; width: 6em;
+    border: 1px solid var(--axis); background: var(--surface); color: var(--text);
+  }
+  .settings-body .sub { flex-basis: 100%; margin: 0; }
+  .secondary:disabled { opacity: 0.4; cursor: default; }
+
   .ask { display: flex; gap: 8px; }
   .ask input {
     flex: 1; font: inherit; padding: 10px 12px; border-radius: 8px;
@@ -226,6 +242,20 @@
               aria-controls="panel-fichier">Un fichier</button>
     </div>
 
+    <details class="card settings" id="settings">
+      <summary><b>Réglages</b> <span id="settings-summary"></span></summary>
+      <div class="settings-body">
+        <label for="threshold">Seuil</label>
+        <input type="range" id="threshold" min="0" max="1" step="0.01" list="threshold-marks">
+        <datalist id="threshold-marks"></datalist>
+        <output id="threshold-value" for="threshold"></output>
+        <label for="max-tags">Tags au plus</label>
+        <input type="number" id="max-tags" min="1" step="1" placeholder="tous">
+        <button type="button" class="secondary" id="reset-settings">Réinitialiser</button>
+        <p class="sub" id="settings-note"></p>
+      </div>
+    </details>
+
     <div id="panel-titre" role="tabpanel" aria-labelledby="mode-titre">
       <form id="ask-form" class="card">
         <div class="ask">
@@ -304,7 +334,8 @@ const METRICS = [
 ];
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-const state = { models: [], current: null, result: null, versions: {} };
+/* thresholds: model name -> threshold set by the user; maxTags: cap set by the user (null: none) */
+const state = { models: [], current: null, result: null, versions: {}, thresholds: {}, maxTags: null };
 const $ = (id) => document.getElementById(id);
 const label = (name) => LABELS[name] || name;
 const color = (name, i) => COLORS[name] || ["var(--m1)", "var(--m2)"][i % 2];
@@ -395,6 +426,7 @@ function renderVersion() {
   select.hidden = $("version-label").hidden = !show;
   renderVersionsTable();
   renderMetrics();
+  renderSettings();
   if (!show) return;
   select.replaceChildren(...info.versions.map((v) => {
     const parts = [v.id];
@@ -477,6 +509,66 @@ function renderVersionsTable() {
   $("versions").replaceChildren(table);
 }
 
+/* ---------- settings: threshold of the displayed model, cap on the number of tags ----------
+   They change the suggested tags only: a version and its metrics stay those of its own threshold,
+   tuned on validation. */
+const sameThreshold = (a, b) => Math.abs(a - b) < 1e-9;
+
+function tunedThreshold() {
+  const res = state.result?.models.find((m) => m.model === state.current);
+  return res ? res.tuned_threshold : state.models.find((m) => m.name === state.current).threshold;
+}
+
+function renderSettings() {
+  const tuned = tunedThreshold();
+  const set = state.thresholds[state.current];
+  const value = set ?? tuned;
+  const nTags = state.result?.models.find((m) => m.model === state.current)?.scores.length;
+  $("threshold").value = value;
+  $("threshold-value").textContent = fmt(value);
+  $("threshold-marks").replaceChildren(el("option", { value: tuned }));
+  $("max-tags").value = state.maxTags ?? "";
+  if (nTags) $("max-tags").max = nTags;
+  $("reset-settings").disabled = set === undefined && state.maxTags === null;
+  $("settings-summary").textContent = ` · seuil ${fmt(value)}` +
+    (set === undefined ? " (celui de la version)" : " (réglé)") +
+    ` · ${state.maxTags ? `${plural(state.maxTags, "tag")} au plus` : "nombre de tags libre"}`;
+  $("settings-note").textContent = `Seuil de la version ${chosenVersion(
+    state.models.find((m) => m.name === state.current)) || ""} de ${label(state.current)}, calé sur la ` +
+    `validation : ${fmt(tuned)} (repère sur la piste). Les réglages changent les tags suggérés, pour un ` +
+    "titre comme pour un fichier ; jamais la version ni ses scores de l'onglet Modèles.";
+}
+
+let refreshTimer = null;
+function settingsChanged() {
+  renderSettings();
+  renderMetrics();
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    predict();
+    if (fileState.file) uploadFile(fileState.file);
+  }, 250);
+}
+
+function setupSettings() {
+  $("threshold").addEventListener("input", (e) => {
+    const value = Number(e.target.value);
+    if (sameThreshold(value, tunedThreshold())) delete state.thresholds[state.current];
+    else state.thresholds[state.current] = value;
+    settingsChanged();
+  });
+  $("max-tags").addEventListener("input", (e) => {
+    const value = Number.parseInt(e.target.value, 10);
+    state.maxTags = value >= 1 ? value : null;
+    settingsChanged();
+  });
+  $("reset-settings").addEventListener("click", () => {
+    state.thresholds = {};
+    state.maxTags = null;
+    settingsChanged();
+  });
+}
+
 /* ---------- left panel: tags of the selected model ---------- */
 function renderTags() {
   const i = state.models.findIndex((m) => m.name === state.current);
@@ -484,8 +576,11 @@ function renderTags() {
   const c = color(state.current, i);
 
   $("tags-title").textContent = `Tags suggérés — ${label(state.current)}`;
+  const tuned = sameThreshold(res.threshold, res.tuned_threshold)
+    ? "" : `, réglé ; celui de la version : ${fmt(res.tuned_threshold)}`;
   $("tags-sub").textContent = (res.version ? `Version ${res.version} · ` : "") +
-    `Retenus : score ≥ seuil (${fmt(res.threshold)}), et au moins un tag par question.`;
+    `Retenus : score ≥ seuil (${fmt(res.threshold)}${tuned}), au moins un tag par question` +
+    (res.max_tags ? ` et ${plural(res.max_tags, "tag")} au plus.` : ".");
 
   $("chips").replaceChildren(...res.predicted.map((t) => {
     const chip = el("span", { class: "chip" });
@@ -517,8 +612,11 @@ function renderMetrics() {
   if (!metrics) return;
   const others = state.models.filter((m) => m.name !== state.current && testMetrics(m));
   $("metrics-title").textContent = `Scores sur le jeu de test — ${label(info.name)}`;
+  const set = state.thresholds[info.name];
   $("metrics-sub").textContent = (chosenVersion(info) ? `Version ${chosenVersion(info)}. ` : "") +
-    "Mesurés une seule fois, pour le compte rendu : c'est la validation qui décide d'une promotion.";
+    "Mesurés une seule fois, pour le compte rendu : c'est la validation qui décide d'une promotion." +
+    (set === undefined ? "" : ` Ce sont les scores du seuil de la version (${fmt(metrics.threshold)}),` +
+      ` pas du seuil réglé (${fmt(set)}).`);
   $("metrics").replaceChildren(...METRICS.map(([key, name]) => {
     const box = el("div", { class: "metric" });
     box.append(el("div", { class: "name" }, name),
@@ -537,11 +635,11 @@ async function loadExplanation() {
   const res = state.result.models.find((m) => m.model === state.current);
   const tags = [...new Set([...res.predicted, ...res.scores.slice(0, 3)].map((t) => t.tag))];
   const version = state.versions[state.current];
-  const key = JSON.stringify([state.result.title, state.current, version || null]);
+  const key = JSON.stringify([state.result.title, state.current, version || null, tags]);
   if (key === whyState.key) { renderWhy(); return; }
   whyState.key = key;
   whyState.data = whyState.error = null;
-  whyState.tag = res.predicted[0].tag;
+  if (!tags.includes(whyState.tag)) whyState.tag = res.predicted[0].tag;
   try {
     const response = await fetch("/explain", {
       method: "POST",
@@ -625,23 +723,29 @@ function renderWhy() {
 
 function render() {
   if (!state.result) return;
+  renderSettings();
   renderTags();
   loadExplanation();
 }
 
 /* ---------- data ---------- */
+let predictSeq = 0;
 async function predict() {
   const title = $("title").value.trim();
   if (!title) { setStatus("Écrivez un titre.", true); return; }
+  const seq = ++predictSeq;
   setStatus("Prédiction…");
   try {
     const response = await fetch("/scores", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, versions: state.versions }),
+      body: JSON.stringify({ title, versions: state.versions, thresholds: state.thresholds,
+                             max_tags: state.maxTags }),
     });
     if (!response.ok) throw new Error(`erreur ${response.status}`);
-    state.result = await response.json();
+    const result = await response.json();
+    if (seq !== predictSeq) return; /* a newer request took over */
+    state.result = result;
     setStatus("");
     render();
   } catch (err) {
@@ -651,7 +755,8 @@ async function predict() {
 
 /* ---------- file upload ---------- */
 const MAX_SHOWN_ROWS = 500;
-const fileState = { data: null };
+const fileState = { data: null, file: null }; /* file: the last one sent, re-sent when settings change */
+let uploadSeq = 0;
 
 function setFileStatus(text, isError = false) {
   $("file-status").textContent = text;
@@ -660,19 +765,26 @@ function setFileStatus(text, isError = false) {
 
 async function uploadFile(file) {
   if (!file) return;
+  const seq = ++uploadSeq;
+  fileState.file = null;
   setFileStatus(`Prédiction de « ${file.name} »…`);
   $("file-results").replaceChildren();
   const body = new FormData();
   body.append("file", file);
   try {
-    const query = new URLSearchParams(
-      Object.entries(state.versions).map(([name, id]) => ["version", `${name}:${id}`]));
+    const query = new URLSearchParams([
+      ...Object.entries(state.versions).map(([name, id]) => ["version", `${name}:${id}`]),
+      ...Object.entries(state.thresholds).map(([name, t]) => ["threshold", `${name}:${t}`]),
+      ...(state.maxTags ? [["max_tags", state.maxTags]] : []),
+    ]);
     const response = await fetch(`/predict-file?${query}`, { method: "POST", body });
     const payload = await response.json().catch(() => ({}));
+    if (seq !== uploadSeq) return; /* a newer upload took over */
     if (!response.ok) {
       throw new Error(typeof payload.detail === "string" ? payload.detail : `erreur ${response.status}`);
     }
     fileState.data = payload;
+    fileState.file = file;
     setFileStatus("");
     renderFileResults();
   } catch (err) {
@@ -695,6 +807,9 @@ function renderFileResults() {
   if (d.n_duplicates) summary.append(` (${plural(d.n_duplicates, "doublon")} ignoré${d.n_duplicates > 1 ? "s" : ""})`);
   const versions = names.filter((n) => d.versions[n]).map((n) => `${label(n)} ${d.versions[n]}`);
   if (versions.length) summary.append(` · version${versions.length > 1 ? "s" : ""} : ${versions.join(", ")}`);
+  summary.append(` · seuil${names.length > 1 ? "s" : ""} : ${names.map((n) =>
+    `${names.length > 1 ? `${label(n)} ` : ""}${fmt(d.thresholds[n])}`).join(", ")}`);
+  if (d.max_tags) summary.append(`, ${plural(d.max_tags, "tag")} au plus`);
   if (names.length === 2) {
     const share = Math.round((100 * d.rows.filter(agree).length) / d.rows.length);
     summary.append(` · les deux modèles proposent exactement les mêmes tags pour ${share} % des titres`);
@@ -800,6 +915,7 @@ async function init() {
   setupTabs($("tabs"), (tab) => go(tab));
   setupTabs($("modes"), (mode) => go("predire", mode));
   setupUpload();
+  setupSettings();
   for (const text of EXAMPLES) {
     const b = el("button", { type: "button" }, text);
     b.addEventListener("click", () => { $("title").value = text; predict(); });

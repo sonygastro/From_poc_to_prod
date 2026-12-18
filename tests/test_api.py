@@ -225,6 +225,66 @@ def test_scores_rank_every_tag_and_match_predict(client, toy_model):
     assert scores["predicted"] == predicted["predictions"][0]
 
 
+def test_without_settings_the_version_threshold_and_no_cap_apply(client, toy_model):
+    titles = ["python django css java spring"]
+
+    default = client.post("/predict", json={"titles": titles}).json()
+    explicit = client.post("/predict", json={"titles": titles, "threshold": toy_model.threshold})
+
+    assert explicit.json() == default
+    assert [t.tag for t in toy_model.predict(titles)[0]] == [
+        t["tag"] for t in default["predictions"][0]
+    ]
+
+
+def test_predict_applies_threshold_and_max_tags(client):
+    title = {"titles": ["python django css java spring"]}
+    every_tag = client.post("/predict", json={**title, "threshold": 0}).json()["predictions"][0]
+
+    capped = client.post("/predict", json={**title, "threshold": 0, "max_tags": 2}).json()
+    strict = client.post("/predict", json={**title, "threshold": 1}).json()
+
+    assert len(every_tag) > 2
+    assert capped["predictions"][0] == every_tag[:2]
+    assert strict["predictions"][0] == every_tag[:1]  # still at least one tag
+
+
+@pytest.mark.parametrize(
+    "settings", [{"threshold": -0.1}, {"threshold": 1.5}, {"max_tags": 0}, {"max_tags": 1.5}]
+)
+def test_predict_rejects_settings_out_of_bounds(client, settings):
+    assert client.post("/predict", json={"titles": ["java"], **settings}).status_code == 422
+
+
+def test_scores_apply_the_threshold_of_each_model_and_report_it(client):
+    title = "python django css java spring"
+    default = client.post("/scores", json={"title": title}).json()["models"][0]
+    tuned = client.post(
+        "/scores", json={"title": title, "thresholds": {"tfidf_logreg": 0}, "max_tags": 3}
+    ).json()["models"][0]
+
+    assert (default["threshold"], default["tuned_threshold"], default["max_tags"]) == (
+        0.3,
+        0.3,
+        None,
+    )
+    assert (tuned["threshold"], tuned["tuned_threshold"], tuned["max_tags"]) == (0, 0.3, 3)
+    assert tuned["predicted"] == tuned["scores"][:3]
+    assert tuned["scores"] == default["scores"]  # the scores never depend on the settings
+    unknown = client.post("/scores", json={"title": title, "thresholds": {"nope": 0.5}})
+    assert unknown.status_code == 404
+    out = client.post("/scores", json={"title": title, "thresholds": {"tfidf_logreg": 2}})
+    assert out.status_code == 422
+
+
+def test_explain_predicts_its_tags_with_the_settings(client):
+    body = client.post(
+        "/explain", json={"title": "python django css java spring", "threshold": 0, "max_tags": 2}
+    ).json()
+
+    assert len(body["tags"]) == 2
+
+
 def test_models_that_cannot_be_loaded_are_skipped(toy_model, tmp_path):
     toy_model.save(tmp_path / "toy", extra_metadata={"test_metrics": {"f1_micro": 0.5}})
 
@@ -265,6 +325,23 @@ def test_predict_file_csv_finds_the_titles(client, content):
     body = upload(client, "q.csv", content).json()
 
     assert [row["title"] for row in body["rows"]] == ["python list sort", "java hashmap"]
+
+
+def test_predict_file_applies_threshold_and_max_tags(client):
+    content = b"python django css java spring\njava"
+
+    capped = upload(client, "q.txt", content, threshold="tfidf_logreg:0", max_tags=2).json()
+    strict = upload(client, "q.txt", content, threshold="tfidf_logreg:1").json()
+
+    assert [len(row["predictions"]["tfidf_logreg"]) for row in capped["rows"]] == [2, 2]
+    assert (capped["thresholds"], capped["max_tags"]) == ({"tfidf_logreg": 0}, 2)
+    default = upload(client, "q.txt", content).json()
+    assert (default["thresholds"], default["max_tags"]) == ({"tfidf_logreg": 0.3}, None)
+    assert [len(row["predictions"]["tfidf_logreg"]) for row in strict["rows"]] == [1, 1]
+    for bad in ["tfidf_logreg:1.5", "tfidf_logreg:abc", "tfidf_logreg:nan", "tfidf_logreg"]:
+        assert upload(client, "q.txt", content, threshold=bad).status_code == 422
+    assert upload(client, "q.txt", content, threshold="nope:0.5").status_code == 404
+    assert upload(client, "q.txt", content, max_tags=0).status_code == 422
 
 
 def test_predict_file_rejects_bad_files(client, monkeypatch):

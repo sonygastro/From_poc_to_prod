@@ -62,10 +62,15 @@ class TagModel(ABC):
         """Contribution of each word of the title to each tag; ValueError for an unknown tag."""
         raise NotImplementedError(f"the {self.model_type} model cannot explain its predictions")
 
-    def predict(self, titles: Sequence[str]) -> list[list[TagScore]]:
-        """Predicted tags per title (at least one), most likely first."""
+    def predict(
+        self, titles: Sequence[str], threshold: float | None = None, max_tags: int | None = None
+    ) -> list[list[TagScore]]:
+        """Predicted tags per title (at least one), most likely first.
+
+        ``threshold`` defaults to the model's own, tuned on validation; no ``max_tags``: no cap.
+        """
         proba = self.predict_proba(titles)
-        selected = binarize(proba, self.threshold)
+        selected = binarize(proba, self.threshold if threshold is None else threshold, max_tags)
         results = []
         for row_proba, row_selected in zip(proba, selected, strict=True):
             cols = np.flatnonzero(row_selected)
