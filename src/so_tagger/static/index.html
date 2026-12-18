@@ -208,6 +208,8 @@
     border: 1px solid var(--text); margin-left: 6px;
   }
   .versions .warn { color: var(--error); font-weight: 400; }
+  .versions-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .versions-head a.secondary { text-decoration: none; }
   .versions tbody tr.absent { cursor: default; color: var(--text-2); }
   .versions tbody tr.absent:hover { background: transparent; }
   .versions .absent-note { display: block; font-size: 11px; font-weight: 400; }
@@ -312,7 +314,12 @@
     </section>
 
     <section class="card versions" id="versions-card" aria-labelledby="versions-title" hidden>
-      <h2 id="versions-title">Versions du modèle</h2>
+      <div class="versions-head">
+        <h2 id="versions-title">Versions du modèle</h2>
+        <a class="secondary" id="train-link" target="_blank" rel="noopener"
+           href="https://github.com/sonygastro/From_poc_to_prod/actions/workflows/train.yml"
+           title="Workflow GitHub : entraîne une version candidate TF-IDF, tente sa promotion et ouvre une pull request">Lancer un entraînement ↗</a>
+      </div>
       <p class="sub">Chaque entraînement crée une version ; la version de production répond par défaut.
         Cliquez une ligne pour prédire avec cette version. Une version candidate jamais promue n'a que ses
         métadonnées ici : ses poids ne sont pas dans git. C'est la F1 de validation qui décide d'une

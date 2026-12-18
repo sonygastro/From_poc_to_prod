@@ -116,8 +116,9 @@ Métriques complètes et historique d'entraînement : [`reports/`](reports/).
 ├── reports/                             métriques de chaque version de modèle (JSON)
 ├── tests/                               tests unitaires et d'API (pytest)
 ├── scripts/wait_for_version.py          CI : attendre que l'URL publique serve la version de production
+├── scripts/train_candidate.sh          entraîner une candidate TF-IDF, tenter sa promotion, committer
 ├── docs/                                ADR et mise en place du déploiement
-├── Dockerfile · Makefile · .github/workflows/ci.yml
+├── Dockerfile · Makefile · .github/workflows/ci.yml · .github/workflows/train.yml
 ├── pyproject.toml · uv.lock             dépendances (source de vérité) et versions figées
 └── requirements*.txt                    les mêmes versions, pour pip (générés depuis uv.lock)
 ```
@@ -214,6 +215,29 @@ Le pointeur revient sur l'ancienne version, dont les poids sont toujours dans le
 version en ligne de la même façon. Aucune action n'est nécessaire sur Render.
 
 Mise en place du déploiement (une seule fois) : [`docs/deploiement-render.md`](docs/deploiement-render.md).
+
+### Entraîner depuis GitHub
+
+Les étapes 1 à 3 se font aussi sans machine locale, pour le modèle TF-IDF. Le workflow **Entraîner une
+version candidate** (onglet *Actions* de GitHub, ou lien **Lancer un entraînement** de l'onglet Modèles
+de la page) prend en entrée `C` et `seed`, puis lance [`scripts/train_candidate.sh`](scripts/train_candidate.sh) :
+
+1. il entraîne une version candidate à partir de `main`, donc avec un commit exact et sans modification
+   non committée ;
+2. il tente sa promotion, avec la règle ci-dessus ;
+3. il ouvre une PR qui contient toujours les métadonnées et le rapport de la version, plus ses poids et
+   le pointeur `PRODUCTION` si la promotion l'a acceptée.
+
+La description de la PR donne les paramètres, la décision et sa raison, l'écart de F1-micro sur la
+validation avec son intervalle à 90 %, et les métriques de test pour mémoire. La CI tourne sur la branche
+de la PR. **Merger reste le contrôle humain** ; ensuite la CI met en ligne comme d'habitude, et la version
+apparaît dans l'onglet Modèles, grisée si elle reste candidate. Une `seed` autre que 42 change le découpage,
+donc l'empreinte des données : la promotion est alors toujours refusée. Le même script marche en local
+depuis un checkout propre (`scripts/train_candidate.sh 30 42`) ; il ne pousse rien.
+
+Réglage à faire une seule fois : *Settings → Actions → General → Workflow permissions*, cocher **Allow
+GitHub Actions to create and approve pull requests**. Sans ce réglage, le workflow pousse quand même la
+branche et lance la CI dessus, puis donne dans son résumé le lien pour ouvrir la PR à la main.
 
 ### API
 
