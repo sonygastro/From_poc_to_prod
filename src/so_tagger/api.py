@@ -17,6 +17,9 @@ Both saved models are loaded when available; one that cannot be loaded (e.g. BER
 without torch, as in the Docker image) is skipped. The first one loaded is the default.
 Each model answers with its production version unless a request names another version
 whose weights are present; that version is loaded on its first use, then kept in memory.
+Every prediction accepts a decision threshold (default: the version's own, tuned on validation)
+and a maximum number of tags (default: no cap); they change the suggested tags, never a version
+nor its metrics.
 """
 
 from __future__ import annotations
@@ -50,6 +53,11 @@ MAX_FILE_BYTES = 5_000_000
 MAX_FILE_TITLES = 5_000
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+Threshold = Annotated[float, Field(ge=0, le=1)]
+MaxTags = Annotated[int, Field(ge=1)]
+
+THRESHOLD_HELP = "Decision threshold; the version's own, tuned on validation, if omitted"
+MAX_TAGS_HELP = "At most this many tags per title, the most likely; no cap if omitted"
 
 
 class PredictRequest(BaseModel):
@@ -60,6 +68,8 @@ class PredictRequest(BaseModel):
     version: str | None = Field(
         default=None, description="Version id of the model; its production version if omitted"
     )
+    threshold: Threshold | None = Field(default=None, description=THRESHOLD_HELP)
+    max_tags: MaxTags | None = Field(default=None, description=MAX_TAGS_HELP)
 
 
 class TagScoreOut(BaseModel):
@@ -99,12 +109,20 @@ class ScoresRequest(BaseModel):
         description="Model name -> version id; the others answer with their production version",
         examples=[{}],
     )
+    thresholds: dict[str, Threshold] = Field(
+        default_factory=dict,
+        description="Model name -> decision threshold; the others use their version's own",
+        examples=[{}],
+    )
+    max_tags: MaxTags | None = Field(default=None, description=MAX_TAGS_HELP)
 
 
 class ModelScores(BaseModel):
     model: str
     version: str | None
-    threshold: float
+    threshold: float  # the threshold applied
+    tuned_threshold: float  # the version's own, tuned on validation
+    max_tags: int | None  # the cap applied, None: no cap
     predicted: list[TagScoreOut]  # tags kept by the decision rule, most likely first
     scores: list[TagScoreOut]  # every tag of the model, most likely first
 
@@ -122,6 +140,12 @@ class ExplainRequest(BaseModel):
     )
     tags: list[str] | None = Field(
         default=None, max_length=50, description="Tags to explain; the predicted tags if omitted"
+    )
+    threshold: Threshold | None = Field(
+        default=None, description=f"{THRESHOLD_HELP}; only used to predict the tags to explain"
+    )
+    max_tags: MaxTags | None = Field(
+        default=None, description=f"{MAX_TAGS_HELP}; only used to predict the tags to explain"
     )
 
 
@@ -148,6 +172,8 @@ class FilePredictResponse(BaseModel):
     filename: str
     models: list[str]
     versions: dict[str, str | None]  # model name -> the version that answered
+    thresholds: dict[str, float]  # model name -> the threshold applied
+    max_tags: int | None  # the cap applied, None: no cap
     n_titles: int
     n_duplicates: int  # repeated titles, predicted once
     rows: list[FileRow]
@@ -298,6 +324,17 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
             raise HTTPException(404, f"Unknown model {name!r}; available: {list(types)}")
         return types[name]
 
+    def per_model(items: list[str] | None, what: str) -> dict[str, str]:
+        """'<model>:<value>' query items -> {model: value}; 404 for an unknown model."""
+        chosen = {}
+        for item in items or []:
+            name, sep, value = item.partition(":")
+            if not sep or not value:
+                raise HTTPException(422, f"{item!r} is not '<model>:<{what}>'")
+            get_type(name)  # 404 for an unknown model
+            chosen[name] = value
+        return chosen
+
     def get_served(name: str | None, version: str | None = None) -> ServedModel:
         served_type = get_type(name)
         try:
@@ -341,7 +378,7 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
         served = get_served(request.model, request.version)
         predictions = [
             [TagScoreOut(tag=t.tag, score=t.score) for t in tags]
-            for tags in served.model.predict(request.titles)
+            for tags in served.model.predict(request.titles, request.threshold, request.max_tags)
         ]
         return PredictResponse(
             model=served.model.model_type, version=served.version, predictions=predictions
@@ -349,14 +386,15 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
 
     @app.post("/scores", response_model=ScoresResponse)
     def scores(request: ScoresRequest) -> ScoresResponse:
-        for name in request.versions:
+        for name in [*request.versions, *request.thresholds]:
             get_type(name)  # 404 for an unknown model
         results = []
         for name in app.state.models:
             served = get_served(name, request.versions.get(name))
             model = served.model
+            threshold = request.thresholds.get(name, model.threshold)
             proba = model.predict_proba([request.title])
-            selected = binarize(proba, model.threshold)[0]  # same rule as /predict
+            selected = binarize(proba, threshold, request.max_tags)[0]  # same rule as /predict
             classes = model.label_space.classes
             ranked = [
                 (TagScoreOut(tag=classes[i], score=round(float(proba[0, i]), 4)), selected[i])
@@ -366,7 +404,9 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
                 ModelScores(
                     model=name,
                     version=served.version,
-                    threshold=model.threshold,
+                    threshold=threshold,
+                    tuned_threshold=model.threshold,
+                    max_tags=request.max_tags,
                     predicted=[score for score, kept in ranked if kept],
                     scores=[score for score, _ in ranked],
                 )
@@ -379,7 +419,8 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
         model = served.model
         tags = request.tags
         if tags is None:
-            tags = [t.tag for t in model.predict([request.title])[0]]
+            predicted = model.predict([request.title], request.threshold, request.max_tags)
+            tags = [t.tag for t in predicted[0]]
         unknown = [tag for tag in tags if tag not in model.label_space.classes]
         if unknown:
             raise HTTPException(404, f"Unknown tags {unknown} for {model.model_type!r}")
@@ -414,14 +455,24 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
                 "the models not named answer with their production version"
             ),
         ] = None,
+        threshold: Annotated[
+            list[str] | None,
+            Query(
+                description="'<model>:<decision threshold>', repeatable; "
+                "the models not named use their version's own, tuned on validation"
+            ),
+        ] = None,
+        max_tags: Annotated[int | None, Query(ge=1, description=MAX_TAGS_HELP)] = None,
     ) -> FilePredictResponse:
-        chosen = {}
-        for item in version or []:
-            name, sep, version_id = item.partition(":")
-            if not sep or not version_id:
-                raise HTTPException(422, f"version {item!r} is not '<model>:<version id>'")
-            get_type(name)  # 404 for an unknown model
-            chosen[name] = version_id
+        chosen = per_model(version, "version id")
+        thresholds = {}
+        for name, value in per_model(threshold, "threshold").items():
+            try:
+                thresholds[name] = float(value)
+            except ValueError:
+                thresholds[name] = float("nan")
+            if not 0 <= thresholds[name] <= 1:  # NaN included
+                raise HTTPException(422, f"threshold {value!r} of {name!r} is not in [0, 1]")
         content = file.file.read(MAX_FILE_BYTES + 1)
         if len(content) > MAX_FILE_BYTES:
             raise HTTPException(413, f"File larger than {MAX_FILE_BYTES // 1_000_000} MB")
@@ -438,7 +489,10 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
             get_type(model)  # 404 for an unknown model
         names = list(app.state.models) if model is None else [model]
         served = {name: get_served(name, chosen.get(name)) for name in names}
-        predictions = {name: served[name].model.predict(titles) for name in names}
+        predictions = {
+            name: served[name].model.predict(titles, thresholds.get(name), max_tags)
+            for name in names
+        }
         rows = [
             FileRow(
                 title=title,
@@ -453,6 +507,8 @@ def create_app(models: TagModel | Sequence[TagModel] | None = None) -> FastAPI:
             filename=file.filename or "",
             models=names,
             versions={name: served[name].version for name in names},
+            thresholds={name: thresholds.get(name, served[name].model.threshold) for name in names},
+            max_tags=max_tags,
             n_titles=len(titles),
             n_duplicates=len(all_titles) - len(titles),
             rows=rows,

@@ -254,6 +254,14 @@ modèle** montre ce qu'on choisit : date d'entraînement, F1 de validation et de
 vers GitHub, signalé s'il y avait des modifications non committées) et empreinte des données (signalée si elle
 diffère de celle de la version de production). Un clic sur une ligne choisit cette version. Choisir une version ne change
 pas la version de production : seule une promotion le fait.
+
+**Régler le seuil et le nombre de tags.** Chaque prédiction accepte un seuil de décision (par défaut
+celui de la version, calé sur la validation) et un nombre maximum de tags par titre (par défaut sans
+limite) : champs `"threshold"` et `"max_tags"` de `/predict` et `/explain`, `"thresholds":
+{"tfidf_logreg": 0.3}` et `"max_tags"` de `/scores`, paramètres `threshold=tfidf_logreg:0.3`
+(répétable) et `max_tags=3` de `/predict-file`. Ils ne changent que les tags suggérés : ni la version, ni
+ses scores, qui restent ceux de son propre seuil. Sur la page de test, le panneau **Réglages** de l'onglet
+Prédire s'applique au modèle affiché, pour un titre comme pour un fichier.
 `/predict-file` prédit tout un fichier envoyé (CSV avec une colonne `title`, ou TXT avec un titre par
 ligne ; 5 000 titres au maximum) : `curl -F file=@questions.csv localhost:8000/predict-file`.
 La page de test propose le même envoi de fichier, avec un tableau filtrable et un export CSV des résultats.

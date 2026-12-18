@@ -2,7 +2,8 @@
 
 Decision rule shared by every model: a tag is predicted when its probability is
 >= ``threshold``; if no tag passes, the single most likely tag is predicted, since
-every evaluated post has at least one true tag.
+every evaluated post has at least one true tag. An optional ``max_tags`` then keeps
+only the most likely predicted tags (the API lets users set it; training never does).
 """
 
 from __future__ import annotations
@@ -13,10 +14,17 @@ from sklearn.metrics import f1_score, precision_score, recall_score
 THRESHOLD_GRID = np.round(np.arange(0.05, 0.96, 0.05), 2)
 
 
-def binarize(proba: np.ndarray, threshold: float) -> np.ndarray:
-    """Probabilities -> 0/1 predictions, with at least one tag per row."""
+def binarize(proba: np.ndarray, threshold: float, max_tags: int | None = None) -> np.ndarray:
+    """Probabilities -> 0/1 predictions, with at least one tag and at most ``max_tags`` per row."""
     pred = (proba >= threshold).astype(np.int8)
-    pred[np.arange(len(proba)), proba.argmax(axis=1)] = 1
+    rows = np.arange(len(proba))
+    pred[rows, proba.argmax(axis=1)] = 1
+    if max_tags is not None:
+        # stable: on ties, the tag argmax picked stays first
+        ranked = np.argsort(-proba, axis=1, kind="stable")[:, :max_tags]
+        kept = np.zeros_like(pred)
+        kept[rows[:, None], ranked] = 1
+        pred &= kept
     return pred
 
 
