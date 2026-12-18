@@ -31,7 +31,6 @@ jobs:
   train:
     runs-on: ubuntu-latest
     env:
-      OUT: ${{ runner.temp }}/candidate
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
@@ -46,11 +45,14 @@ jobs:
         env:
           C: ${{ inputs.C }}
           SEED: ${{ inputs.seed }}
+          OUT: ${{ runner.temp }}/candidate  # the runner context exists in steps only
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           scripts/train_candidate.sh "$C" "$SEED"
       - name: Push the branch, run the CI on it, open the pull request
+        env:
+          OUT: ${{ runner.temp }}/candidate
         run: |
           branch=$(cat "$OUT/branch")
           git push origin "$branch"
